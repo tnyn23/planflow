@@ -1,0 +1,99 @@
+name: Release Windows Installer (Tauri v2)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    name: Build PlanFlow Windows (.exe / .msi / NSIS)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify project scaffolding is ready for release
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'Cargo.toml') -or -not (Test-Path 'package.json') -or -not (Test-Path 'src-tauri/tauri.conf.json')) {
+            throw "Release workflow requires initialized Rust workspace, React frontend, and src-tauri/tauri.conf.json (PlanFlow v0.1+)."
+          }
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (Warnings as Errors)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust Tests
+        run: cargo test --workspace
+
+      - name: Frontend Typecheck
+        run: npm run typecheck
+
+      - name: Frontend Build
+        run: npm run build
+
+      - name: Build Tauri v2 Windows bundles
+        run: npx tauri build
+
+      - name: Collect installers & compute SHA-256 checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = 'release-dist'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $bundleRoot = 'src-tauri/target/release/bundle'
+          $files = @()
+          if (Test-Path $bundleRoot) {
+            $files += Get-ChildItem -Path $bundleRoot -Recurse -File | Where-Object { $_.Extension -in @('.msi', '.exe') }
+          }
+          if ($files.Count -eq 0) {
+            throw "No Windows installer (.msi/.exe) found under '$bundleRoot'."
+          }
+
+          $checksumLines = @()
+          foreach ($f in $files) {
+            $dest = Join-Path $outDir $f.Name
+            Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+            $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+            $checksumLines += "$hash  $($f.Name)"
+          }
+          $checksumLines | Out-File -FilePath (Join-Path $outDir 'SHA256SUMS-windows.txt') -Encoding utf8
+
+      - name: Upload Windows installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: planflow-windows-installers
+          path: release-dist/*
+
+      - name: Publish Draft GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: release-dist/*

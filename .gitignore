@@ -1,0 +1,29 @@
+# Rust & Frontend build artifacts
+/target/
+/src-tauri/target/
+/node_modules/
+/dist/
+**/*.rs.bk
+
+# Local secrets & SQLite databases
+.env
+.env.*
+!.env.example
+**/*.db
+**/*.db-shm
+**/*.db-wal
+
+# Logs & OS artifacts
+logs/
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Binary office files & local doc exports (commit text sources & generator scripts instead)
+docs/exports/
+*.xlsx
+*.xlsm
+*.xls
+*.docx

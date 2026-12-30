@@ -1,0 +1,117 @@
+name: PlanFlow CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-hygiene:
+    name: Docs Links & Hygiene Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check relative Markdown links
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mdFiles = @('README.md', 'CLAUDE.md', 'AGENTS.md') | Where-Object { Test-Path $_ } | ForEach-Object { Get-Item $_ }
+          if (Test-Path 'docs') {
+            $mdFiles += Get-ChildItem -Path 'docs' -Recurse -Filter '*.md'
+          }
+          $broken = @()
+          foreach ($file in $mdFiles) {
+            $content = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+            foreach ($m in [regex]::Matches($content, '\[[^\]]+\]\(([^)#\s]+)')) {
+              $target = $m.Groups[1].Value
+              if ($target -match '^(https?:|mailto:|file:)') { continue }
+              if (-not (Test-Path -LiteralPath (Join-Path $file.DirectoryName $target))) {
+                $broken += "$($file.FullName) -> $target"
+              }
+            }
+          }
+          if ($broken.Count -gt 0) {
+            $broken | ForEach-Object { Write-Error "Broken link: $_" }
+            exit 1
+          }
+
+  rust-backend:
+    name: Rust Backend (Windows — fmt, clippy, architecture & DPAPI tests)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect Rust workspace
+        id: detect
+        shell: pwsh
+        run: |
+          $exists = Test-Path 'Cargo.toml'
+          "exists=$($exists.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Rust stable
+        if: steps.detect.outputs.exists == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        if: steps.detect.outputs.exists == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check Rust formatting
+        if: steps.detect.outputs.exists == 'true'
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (Warnings as Errors)
+        if: steps.detect.outputs.exists == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Architecture, Unit & Integration Tests
+        if: steps.detect.outputs.exists == 'true'
+        run: cargo test --workspace
+
+  frontend-web:
+    name: Frontend (React 19 + TypeScript + Vite)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect frontend package.json
+        id: detect
+        shell: bash
+        run: |
+          if [ -f "package.json" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js 24
+        if: steps.detect.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        if: steps.detect.outputs.exists == 'true'
+        run: npm ci
+
+      - name: Typecheck & Build
+        if: steps.detect.outputs.exists == 'true'
+        run: |
+          npm run typecheck
+          npm run build
