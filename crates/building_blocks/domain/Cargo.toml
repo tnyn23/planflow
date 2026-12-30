@@ -1,0 +1,11 @@
+[package]
+name = "planflow-building-blocks-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Khong khai bao bat ky crate phu thuoc ngoai nao trong lop Domain
+[dependencies]
+
+[lints]
+workspace = true

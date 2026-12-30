@@ -1,0 +1,1167 @@
+// Lop Application module AiReview: dieu phoi AiCompletionProvider da nha cung cap + Fallback Heuristic + Token Guard CS1 + Tu hoc ca nhan hoa
+use std::sync::Arc;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use planflow_ai_review_domain::{
+    evaluate_day, AiLearningExampleRecord, AiReviewRecord, AiReviewRepository, AiSuggestionRecord,
+    AiTokenUsageRecord, DailyEvalInput, MilestoneEvalSnapshot, TaskEvalSnapshot,
+};
+use planflow_building_blocks_domain::{Clock, DomainError, DomainResult};
+use planflow_milestones_application::MilestonesModuleApi;
+use planflow_settings_backup_application::{AiConfigDto, SettingsModuleApi};
+use planflow_tasks_application::{
+    AiClassificationUpdate, ConfirmedAiChange, ManualUpdateTaskRequest, QuickCaptureRequest,
+    TasksModuleApi, WorkItemDto,
+};
+
+const MS_PER_DAY: i64 = 86_400_000;
+const VN_OFFSET_MS: i64 = 7 * 3_600_000;
+
+pub trait AiReviewIdGenerator: Send + Sync {
+    fn next_id(&self) -> String;
+}
+
+#[derive(Debug, Clone)]
+pub struct AiAudioAttachment {
+    pub mime_type: String,
+    pub base64_data: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiCompletionRequest {
+    pub provider: String,
+    pub model: String,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub system_prompt: String,
+    pub user_prompt: String,
+    pub expect_json: bool,
+    pub audio_attachment: Option<AiAudioAttachment>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AiCompletionResponse {
+    pub content: String,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub latency_ms: u64,
+}
+
+// Trait goi LLM doc lap voi thu vien HTTP (ADR-0003)
+pub trait AiCompletionProvider: Send + Sync {
+    fn complete(&self, request: &AiCompletionRequest) -> DomainResult<AiCompletionResponse>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiSuggestionDto {
+    pub id: String,
+    pub review_id: String,
+    pub target_work_item_id: String,
+    pub action_kind: String,
+    pub title: String,
+    pub reason: String,
+    pub respects_manual_lock: bool,
+    pub blocked_by_manual_lock: bool,
+    pub applied_at_utc: Option<i64>,
+}
+
+impl From<&AiSuggestionRecord> for AiSuggestionDto {
+    fn from(s: &AiSuggestionRecord) -> Self {
+        Self {
+            id: s.id.clone(),
+            review_id: s.review_id.clone(),
+            target_work_item_id: s.target_work_item_id.clone(),
+            action_kind: s.action_kind.clone(),
+            title: s.title.clone(),
+            reason: s.reason.clone(),
+            respects_manual_lock: s.respects_manual_lock,
+            blocked_by_manual_lock: s.blocked_by_manual_lock,
+            applied_at_utc: s.applied_at_utc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiReviewDto {
+    pub id: String,
+    pub scope_kind: String,
+    pub scope_key: String,
+    pub provider: String,
+    pub score_0_100: i32,
+    pub summary_md: String,
+    pub created_at_utc: i64,
+    pub suggestions: Vec<AiSuggestionDto>,
+}
+
+impl From<&AiReviewRecord> for AiReviewDto {
+    fn from(r: &AiReviewRecord) -> Self {
+        Self {
+            id: r.id.clone(),
+            scope_kind: r.scope_kind.clone(),
+            scope_key: r.scope_key.clone(),
+            provider: r.provider.clone(),
+            score_0_100: r.score_0_100,
+            summary_md: r.summary_md.clone(),
+            created_at_utc: r.created_at_utc,
+            suggestions: r.suggestions.iter().map(AiSuggestionDto::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiConnectionTestDto {
+    pub ok: bool,
+    pub provider: String,
+    pub model: String,
+    pub latency_ms: u64,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiChatTurn {
+    pub role: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiChatReplyDto {
+    pub reply: String,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiNoteRewriteDto {
+    pub html: String,
+    pub tasks: Vec<String>,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiAudioTranscribeDto {
+    pub transcript: String,
+    pub html: String,
+    pub tasks: Vec<String>,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiMilestonePlanDto {
+    pub milestone_title: String,
+    pub created_tasks: Vec<WorkItemDto>,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiReclassifyResultDto {
+    pub task: WorkItemDto,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct AiTokenUsageDto {
+    pub total_tokens_today: i64,
+    pub prompt_tokens_today: i64,
+    pub completion_tokens_today: i64,
+    pub daily_token_limit: i64,
+    pub estimated_usd_today: f64,
+    pub calls_today: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiLearningExampleDto {
+    pub id: String,
+    pub kind: String,
+    pub input_text: String,
+    pub ai_output: String,
+    pub user_output: String,
+    pub created_at_utc: i64,
+}
+
+impl From<&AiLearningExampleRecord> for AiLearningExampleDto {
+    fn from(r: &AiLearningExampleRecord) -> Self {
+        Self {
+            id: r.id.clone(),
+            kind: r.kind.clone(),
+            input_text: r.input_text.clone(),
+            ai_output: r.ai_output.clone(),
+            user_output: r.user_output.clone(),
+            created_at_utc: r.created_at_utc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CreateLearningExampleRequest {
+    pub kind: String,
+    pub input_text: String,
+    pub ai_output: String,
+    pub user_output: String,
+}
+
+fn deserialize_nullable<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
+}
+
+#[derive(Debug, Deserialize)]
+struct SuggestionPayload {
+    priority: Option<String>,
+    quadrant: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable")]
+    planned_date: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmReviewJson {
+    score_0_100: i32,
+    summary_md: String,
+    #[serde(default)]
+    suggestions: Vec<LlmSuggestionJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmSuggestionJson {
+    target_work_item_id: String,
+    action_kind: String,
+    title: String,
+    reason: String,
+    priority: Option<String>,
+    quadrant: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable")]
+    planned_date: Option<Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmNoteRewriteJson {
+    html: String,
+    #[serde(default)]
+    tasks: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmAudioJson {
+    transcript: String,
+    html: String,
+    #[serde(default)]
+    tasks: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmMilestonePlanJson {
+    steps: Vec<LlmMilestoneStepJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmMilestoneStepJson {
+    title: String,
+    priority: Option<String>,
+    quadrant: Option<String>,
+    estimate_minutes: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmReclassifyJson {
+    category: String,
+    priority: String,
+    quadrant: String,
+    estimate_minutes: i32,
+}
+
+pub trait AiReviewModuleApi: Send + Sync {
+    fn test_connection(&self) -> DomainResult<AiConnectionTestDto>;
+    fn run_daily_review(&self, date: &str) -> DomainResult<AiReviewDto>;
+    fn get_latest_review(&self, date: &str) -> DomainResult<Option<AiReviewDto>>;
+    fn apply_suggestion(&self, suggestion_id: &str) -> DomainResult<WorkItemDto>;
+    fn chat_with_context(
+        &self,
+        date: &str,
+        message: &str,
+        history: Vec<AiChatTurn>,
+    ) -> DomainResult<AiChatReplyDto>;
+    fn rewrite_note(&self, raw_text: &str, mode: &str) -> DomainResult<AiNoteRewriteDto>;
+    fn transcribe_audio(
+        &self,
+        file_name: &str,
+        mime_type: &str,
+        base64_audio: &str,
+        mode: &str,
+    ) -> DomainResult<AiAudioTranscribeDto>;
+    fn plan_milestone_steps(&self, milestone_id: &str) -> DomainResult<AiMilestonePlanDto>;
+    fn reclassify_task(&self, task_id: &str) -> DomainResult<AiReclassifyResultDto>;
+    fn get_token_usage_today(&self) -> DomainResult<AiTokenUsageDto>;
+    fn list_learning_examples(&self) -> DomainResult<Vec<AiLearningExampleDto>>;
+    fn add_learning_example(
+        &self,
+        request: CreateLearningExampleRequest,
+    ) -> DomainResult<AiLearningExampleDto>;
+    fn delete_learning_example(&self, id: &str) -> DomainResult<()>;
+}
+
+pub struct AiReviewService {
+    repository: Arc<dyn AiReviewRepository>,
+    tasks_api: Arc<dyn TasksModuleApi>,
+    milestones_api: Arc<dyn MilestonesModuleApi>,
+    settings_api: Arc<dyn SettingsModuleApi>,
+    provider: Arc<dyn AiCompletionProvider>,
+    clock: Arc<dyn Clock>,
+    id_generator: Arc<dyn AiReviewIdGenerator>,
+}
+
+impl std::fmt::Debug for AiReviewService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiReviewService").finish_non_exhaustive()
+    }
+}
+
+impl AiReviewService {
+    pub fn new(
+        repository: Arc<dyn AiReviewRepository>,
+        tasks_api: Arc<dyn TasksModuleApi>,
+        milestones_api: Arc<dyn MilestonesModuleApi>,
+        settings_api: Arc<dyn SettingsModuleApi>,
+        provider: Arc<dyn AiCompletionProvider>,
+        clock: Arc<dyn Clock>,
+        id_generator: Arc<dyn AiReviewIdGenerator>,
+    ) -> Self {
+        Self {
+            repository,
+            tasks_api,
+            milestones_api,
+            settings_api,
+            provider,
+            clock,
+            id_generator,
+        }
+    }
+
+    fn start_of_today_vn_utc_ms(&self) -> i64 {
+        let now = self.clock.now_utc_ms();
+        let vn_day = (now + VN_OFFSET_MS).div_euclid(MS_PER_DAY);
+        vn_day * MS_PER_DAY - VN_OFFSET_MS
+    }
+
+    fn estimate_cost_usd(provider: &str, prompt_tokens: i64, completion_tokens: i64) -> f64 {
+        if provider == "ollama" || provider == "offline" {
+            return 0.0;
+        }
+        // Uoc tinh bao thu theo muc gia pho thong Flash / 4o-mini (~$0.15/1M in, ~$0.60/1M out)
+        #[allow(clippy::cast_precision_loss)]
+        let p = prompt_tokens.max(0) as f64;
+        #[allow(clippy::cast_precision_loss)]
+        let c = completion_tokens.max(0) as f64;
+        (p * 0.15 + c * 0.60) / 1_000_000.0
+    }
+
+    fn build_personalized_system_prompt(&self, cfg: &AiConfigDto) -> DomainResult<String> {
+        let tone_desc = match cfg.persona_tone.as_str() {
+            "gentle" => "Nhẹ nhàng, khích lệ, thực tế, không gây áp lực.",
+            "concise" => "Cực kỳ ngắn gọn, súc tích, ưu tiên gạch đầu dòng hành động.",
+            _ => "Strict Mentor: thẳng thắn, sắc bén, bảo vệ tối đa 3 việc trọng tâm (MIT) và chỉ rõ rủi ro quá tải.",
+        };
+
+        let mut prompt = format!(
+            "Bạn là Trợ lý Kế hoạch Cá nhân trong ứng dụng PlanFlow. Trả lời bằng tiếng Việt tự nhiên, rõ ràng.\nPhong cách: {tone_desc}\nQuy tắc hệ thống bắt buộc: Không bao giờ gợi ý ghi đè tự động lên trường đang khóa Manual (BR-002)."
+        );
+
+        if !cfg.user_profile_md.trim().is_empty() {
+            prompt.push_str("\n\n[Hồ sơ người dùng]\n");
+            prompt.push_str(cfg.user_profile_md.trim());
+        }
+
+        if !cfg.custom_rules.is_empty() {
+            prompt.push_str("\n\n[Luật cá nhân người dùng đã dạy]");
+            for (idx, rule) in cfg.custom_rules.iter().enumerate() {
+                prompt.push_str(&format!("\n{}. {rule}", idx + 1));
+            }
+        }
+
+        let examples = self.repository.list_learning_examples(8)?;
+        if !examples.is_empty() {
+            prompt.push_str("\n\n[Các bài học AI đã học từ lần người dùng sửa tay gần nhất]");
+            for ex in &examples {
+                prompt.push_str(&format!(
+                    "\n- [{}] Đầu vào: \"{}\" | Trước đó: {} -> Người dùng chọn đúng: {}",
+                    ex.kind, ex.input_text, ex.ai_output, ex.user_output
+                ));
+            }
+        }
+
+        Ok(prompt)
+    }
+
+    // Kiem tra dieu kien goi AI that (provider != offline, co key neu can, chua vuot Token Guard CS1)
+    fn try_call_llm(
+        &self,
+        operation: &str,
+        user_prompt: String,
+        expect_json: bool,
+        audio_attachment: Option<AiAudioAttachment>,
+    ) -> DomainResult<Option<(AiCompletionResponse, String)>> {
+        let cfg = self.settings_api.get_ai_config()?;
+        if cfg.provider == "offline" {
+            return Ok(None);
+        }
+
+        let usage = self
+            .repository
+            .summarize_token_usage_since(self.start_of_today_vn_utc_ms())?;
+        if usage.total_tokens_today >= cfg.daily_token_limit {
+            return Ok(None);
+        }
+
+        let api_key = self.settings_api.get_ai_api_key(&cfg.provider)?;
+        if matches!(cfg.provider.as_str(), "gemini" | "openai_compatible") && api_key.is_none() {
+            return Ok(None);
+        }
+
+        let system_prompt = self.build_personalized_system_prompt(&cfg)?;
+        let req = AiCompletionRequest {
+            provider: cfg.provider.clone(),
+            model: cfg.model.clone(),
+            base_url: cfg.base_url.clone(),
+            api_key,
+            system_prompt,
+            user_prompt,
+            expect_json,
+            audio_attachment,
+        };
+
+        let response = self.provider.complete(&req)?;
+        let est_usd = Self::estimate_cost_usd(
+            &cfg.provider,
+            response.prompt_tokens,
+            response.completion_tokens,
+        );
+        self.repository.record_token_usage(&AiTokenUsageRecord {
+            id: self.id_generator.next_id(),
+            provider: cfg.provider.clone(),
+            model: cfg.model.clone(),
+            operation: operation.to_string(),
+            prompt_tokens: response.prompt_tokens,
+            completion_tokens: response.completion_tokens,
+            estimated_usd: est_usd,
+            created_at_utc: self.clock.now_utc_ms(),
+        })?;
+
+        let label = format!("{}:{}", cfg.provider, cfg.model);
+        Ok(Some((response, label)))
+    }
+}
+
+fn strip_code_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let unfenced = if let Some(rest) = trimmed.strip_prefix("```json") {
+        rest.trim().trim_end_matches("```").trim()
+    } else if let Some(rest) = trimmed.strip_prefix("```") {
+        rest.trim().trim_end_matches("```").trim()
+    } else {
+        trimmed
+    };
+    // Trich xuat khoi JSON {...} ngoai cung neu model co kem loi dan truoc/sau
+    if let (Some(start), Some(end)) = (unfenced.find('{'), unfenced.rfind('}')) {
+        if start < end {
+            return &unfenced[start..=end];
+        }
+    }
+    unfenced
+}
+
+impl AiReviewModuleApi for AiReviewService {
+    fn test_connection(&self) -> DomainResult<AiConnectionTestDto> {
+        let cfg = self.settings_api.get_ai_config()?;
+        if cfg.provider == "offline" {
+            return Ok(AiConnectionTestDto {
+                ok: true,
+                provider: "offline".to_string(),
+                model: "rust-heuristic".to_string(),
+                latency_ms: 0,
+                message: "Đang dùng chế độ Offline Heuristic (không cần mạng hay API Key)."
+                    .to_string(),
+            });
+        }
+
+        let api_key = self.settings_api.get_ai_api_key(&cfg.provider)?;
+        if matches!(cfg.provider.as_str(), "gemini" | "openai_compatible") && api_key.is_none() {
+            return Ok(AiConnectionTestDto {
+                ok: false,
+                provider: cfg.provider,
+                model: cfg.model,
+                latency_ms: 0,
+                message: "Chưa lưu API Key cho nhà cung cấp này. Hãy dán khóa và bấm Lưu Key."
+                    .to_string(),
+            });
+        }
+
+        let req = AiCompletionRequest {
+            provider: cfg.provider.clone(),
+            model: cfg.model.clone(),
+            base_url: cfg.base_url,
+            api_key,
+            system_prompt: "Trả lời ngắn gọn đúng 1 câu tiếng Việt.".to_string(),
+            user_prompt: "Xác nhận kết nối PlanFlow thành công.".to_string(),
+            expect_json: false,
+            audio_attachment: None,
+        };
+
+        match self.provider.complete(&req) {
+            Ok(resp) => {
+                let _ = self.repository.record_token_usage(&AiTokenUsageRecord {
+                    id: self.id_generator.next_id(),
+                    provider: cfg.provider.clone(),
+                    model: cfg.model.clone(),
+                    operation: "test_connection".to_string(),
+                    prompt_tokens: resp.prompt_tokens,
+                    completion_tokens: resp.completion_tokens,
+                    estimated_usd: Self::estimate_cost_usd(
+                        &cfg.provider,
+                        resp.prompt_tokens,
+                        resp.completion_tokens,
+                    ),
+                    created_at_utc: self.clock.now_utc_ms(),
+                });
+                Ok(AiConnectionTestDto {
+                    ok: true,
+                    provider: cfg.provider,
+                    model: cfg.model,
+                    latency_ms: resp.latency_ms,
+                    message: format!(
+                        "Kết nối thành công ({}ms): {}",
+                        resp.latency_ms,
+                        resp.content.trim()
+                    ),
+                })
+            }
+            Err(err) => Ok(AiConnectionTestDto {
+                ok: false,
+                provider: cfg.provider,
+                model: cfg.model,
+                latency_ms: 0,
+                message: err.message().to_string(),
+            }),
+        }
+    }
+
+    fn run_daily_review(&self, date: &str) -> DomainResult<AiReviewDto> {
+        let tasks = self.tasks_api.list_by_day(date)?;
+        let milestones = self.milestones_api.list_milestones()?;
+        let settings = self.settings_api.get_settings()?;
+
+        let task_lines: Vec<String> = tasks
+            .iter()
+            .map(|t| {
+                format!(
+                    "- id={} | title=\"{}\" | status={} | cat={} | P={} | quad={} | MIT={} | est={}m | locked={:?}",
+                    t.id,
+                    t.title,
+                    t.status,
+                    t.category,
+                    t.priority,
+                    t.quadrant,
+                    t.is_mit,
+                    t.estimate_minutes.unwrap_or(30),
+                    t.locked_fields
+                )
+            })
+            .collect();
+        let ms_lines: Vec<String> = milestones
+            .iter()
+            .map(|m| {
+                format!(
+                    "- \"{}\" (đích {}, tiến độ {}%, {}/{})",
+                    m.title, m.target_date, m.progress_pct, m.completed_tasks, m.total_tasks
+                )
+            })
+            .collect();
+
+        let user_prompt = format!(
+            "Đánh giá kế hoạch ngày {date} (ngưỡng tải Deep Work: {} phút).\n\nCông việc trong ngày:\n{}\n\nCác Mốc đang theo dõi:\n{}\n\nHãy trả về JSON đúng cấu trúc:\n{{\"score_0_100\": 85, \"summary_md\": \"Nhận xét ngắn gọn 2-3 câu\", \"suggestions\": [{{\"target_work_item_id\": \"<id thật từ danh sách>\", \"action_kind\": \"reprioritize|defer|schedule\", \"title\": \"Tiêu đề ngắn\", \"reason\": \"Lý do\", \"priority\": \"P1|P2|P3|P4 hoặc null\", \"quadrant\": \"do_now|schedule|delegate|eliminate|someday hoặc null\", \"planned_date\": \"YYYY-MM-DD hoặc null\"}}]}}\nChỉ tạo tối đa 3 gợi ý có target_work_item_id khớp đúng id thật ở trên.",
+            settings.daily_capacity_minutes,
+            if task_lines.is_empty() {
+                "(Trống)".to_string()
+            } else {
+                task_lines.join("\n")
+            },
+            if ms_lines.is_empty() {
+                "(Chưa có mốc)".to_string()
+            } else {
+                ms_lines.join("\n")
+            }
+        );
+
+        // Thu goi AI that truoc; bat ky loi mang/parse nao deu fallback em ve RustHeuristicEngine
+        if let Ok(Some((resp, provider_label))) =
+            self.try_call_llm("daily_review", user_prompt, true, None)
+        {
+            if let Ok(parsed) =
+                serde_json::from_str::<LlmReviewJson>(strip_code_fences(&resp.content))
+            {
+                let review_id = self.id_generator.next_id();
+                let mut suggestions = Vec::new();
+                for s in parsed.suggestions.into_iter().take(3) {
+                    if let Some(target) = tasks.iter().find(|t| t.id == s.target_work_item_id) {
+                        let blocked = (s.priority.is_some()
+                            && target.locked_fields.iter().any(|f| f == "priority"))
+                            || (s.quadrant.is_some()
+                                && target.locked_fields.iter().any(|f| f == "quadrant"))
+                            || (s.planned_date.is_some()
+                                && target.locked_fields.iter().any(|f| f == "planned_date"));
+                        let payload_json = serde_json::json!({
+                            "priority": s.priority,
+                            "quadrant": s.quadrant,
+                            "planned_date": s.planned_date.flatten(),
+                        })
+                        .to_string();
+                        suggestions.push(AiSuggestionRecord {
+                            id: self.id_generator.next_id(),
+                            review_id: review_id.clone(),
+                            target_work_item_id: s.target_work_item_id,
+                            action_kind: s.action_kind,
+                            title: s.title,
+                            reason: s.reason,
+                            payload_json,
+                            respects_manual_lock: true,
+                            blocked_by_manual_lock: blocked,
+                            applied_at_utc: None,
+                        });
+                    }
+                }
+                let record = AiReviewRecord {
+                    id: review_id,
+                    scope_kind: "day".to_string(),
+                    scope_key: date.to_string(),
+                    provider: provider_label,
+                    score_0_100: parsed.score_0_100.clamp(0, 100),
+                    summary_md: parsed.summary_md,
+                    created_at_utc: self.clock.now_utc_ms(),
+                    suggestions,
+                };
+                self.repository.save_review(&record)?;
+                return Ok(AiReviewDto::from(&record));
+            }
+        }
+
+        let eval_input = DailyEvalInput {
+            date: date.to_string(),
+            language: settings.language,
+            daily_capacity_minutes: settings.daily_capacity_minutes,
+            tasks: tasks
+                .into_iter()
+                .map(|t| TaskEvalSnapshot {
+                    id: t.id,
+                    title: t.title,
+                    status: t.status,
+                    priority: t.priority,
+                    quadrant: t.quadrant,
+                    is_mit: t.is_mit,
+                    estimate_minutes: t.estimate_minutes.unwrap_or(30),
+                    milestone_id: t.milestone_id,
+                    priority_locked: t.locked_fields.iter().any(|f| f == "priority"),
+                    quadrant_locked: t.locked_fields.iter().any(|f| f == "quadrant"),
+                    schedule_locked: t.locked_fields.iter().any(|f| f == "planned_date"),
+                })
+                .collect(),
+            milestones: milestones
+                .into_iter()
+                .map(|m| MilestoneEvalSnapshot {
+                    id: m.id,
+                    title: m.title,
+                    target_date: m.target_date,
+                    status: m.status,
+                    progress_pct: m.progress_pct,
+                })
+                .collect(),
+        };
+
+        let review = evaluate_day(
+            self.id_generator.next_id(),
+            || self.id_generator.next_id(),
+            &eval_input,
+            self.clock.now_utc_ms(),
+        );
+        self.repository.save_review(&review)?;
+        Ok(AiReviewDto::from(&review))
+    }
+
+    fn get_latest_review(&self, date: &str) -> DomainResult<Option<AiReviewDto>> {
+        let found = self.repository.find_latest_for_day(date)?;
+        Ok(found.as_ref().map(AiReviewDto::from))
+    }
+
+    fn apply_suggestion(&self, suggestion_id: &str) -> DomainResult<WorkItemDto> {
+        let suggestion = self
+            .repository
+            .find_suggestion_by_id(suggestion_id)?
+            .ok_or_else(|| {
+                DomainError::not_found(
+                    "AI_SUGGESTION_NOT_FOUND",
+                    format!("AI suggestion '{suggestion_id}' was not found."),
+                )
+            })?;
+
+        if suggestion.applied_at_utc.is_some() {
+            return Err(DomainError::conflict(
+                "AI_SUGGESTION_ALREADY_APPLIED",
+                "This AI suggestion has already been applied.",
+            ));
+        }
+
+        let payload: SuggestionPayload =
+            serde_json::from_str(&suggestion.payload_json).map_err(|err| {
+                DomainError::unexpected(
+                    "AI_SUGGESTION_PAYLOAD_INVALID",
+                    format!("Invalid suggestion payload: {err}"),
+                )
+            })?;
+
+        let updated = self
+            .tasks_api
+            .apply_confirmed_ai_change(ConfirmedAiChange {
+                target_work_item_id: suggestion.target_work_item_id,
+                priority: payload.priority,
+                quadrant: payload.quadrant,
+                planned_date: payload.planned_date,
+            })?;
+
+        self.repository
+            .mark_suggestion_applied(suggestion_id, self.clock.now_utc_ms())?;
+        Ok(updated)
+    }
+
+    fn chat_with_context(
+        &self,
+        date: &str,
+        message: &str,
+        history: Vec<AiChatTurn>,
+    ) -> DomainResult<AiChatReplyDto> {
+        let cleaned = message.trim();
+        if cleaned.is_empty() {
+            return Err(DomainError::validation(
+                "AI_EMPTY_CHAT",
+                "Chat message cannot be empty.",
+            ));
+        }
+
+        let day_tasks = self.tasks_api.list_by_day(date)?;
+        let week_tasks = self.tasks_api.list_week()?;
+        let milestones = self.milestones_api.list_milestones()?;
+        let settings = self.settings_api.get_settings()?;
+
+        let active_mins: i32 = day_tasks
+            .iter()
+            .filter(|t| t.status != "done")
+            .map(|t| t.estimate_minutes.unwrap_or(30))
+            .sum();
+        let done_week = week_tasks.iter().filter(|t| t.status == "done").count();
+        let waiting_list: Vec<String> = week_tasks
+            .iter()
+            .filter_map(|t| {
+                t.waiting_for_person
+                    .as_ref()
+                    .map(|p| format!("\"{}\" (chờ {p})", t.title))
+            })
+            .take(5)
+            .collect();
+
+        let recent_history: String = history
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .map(|h| format!("{}: {}", h.role, h.text))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let today_summary: String = day_tasks
+            .iter()
+            .map(|t| {
+                format!(
+                    "- [{}] {} ({}, {}, {}m{})",
+                    t.status,
+                    t.title,
+                    t.category,
+                    t.priority,
+                    t.estimate_minutes.unwrap_or(30),
+                    if t.is_mit { ", MIT" } else { "" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let ms_summary: String = milestones
+            .iter()
+            .map(|m| {
+                format!(
+                    "- {} (đích {}, {}%)",
+                    m.title, m.target_date, m.progress_pct
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let user_prompt = format!(
+            "[Ngữ cảnh dữ liệu thật PlanFlow ngày {date}]\n- Tải còn lại hôm nay: {active_mins}/{} phút\n- Tiến độ tuần: {done_week}/{} việc đã xong\n- Công việc hôm nay:\n{}\n- Việc đang chờ phản hồi: {}\n- Mốc sắp tới:\n{}\n\n[Hội thoại gần đây]\n{}\n\n[Câu hỏi người dùng]\n{cleaned}",
+            settings.daily_capacity_minutes,
+            week_tasks.len(),
+            if today_summary.is_empty() { "(Trống)" } else { &today_summary },
+            if waiting_list.is_empty() {
+                "Không có".to_string()
+            } else {
+                waiting_list.join(", ")
+            },
+            if ms_summary.is_empty() { "(Chưa có)" } else { &ms_summary },
+            recent_history
+        );
+
+        if let Some((resp, provider_label)) = self.try_call_llm("chat", user_prompt, false, None)? {
+            return Ok(AiChatReplyDto {
+                reply: resp.content.trim().to_string(),
+                provider_used: provider_label,
+                used_fallback: false,
+            });
+        }
+
+        // Fallback offline ro rang cho nguoi dung biet
+        let fallback_reply = if active_mins > settings.daily_capacity_minutes {
+            format!(
+                "[Offline Heuristic] Tải hôm nay đang là {active_mins}/{}m (vượt ngưỡng). Hãy bảo vệ 3 việc MIT buổi sáng và dời việc P4 sang Để sau. (Vào Cài đặt → Kết nối AI để gắn Gemini / OpenAI / Ollama cho hội thoại thông minh hơn.)",
+                settings.daily_capacity_minutes
+            )
+        } else {
+            format!(
+                "[Offline Heuristic] Hôm nay còn {active_mins}/{}m ({done_week}/{} việc tuần đã xong). Lịch đang cân bằng tốt — hãy xử lý xong việc P1 đầu tiên trước 11:30. (Vào Cài đặt → Kết nối AI để dùng LLM thật.)",
+                settings.daily_capacity_minutes,
+                week_tasks.len()
+            )
+        };
+        Ok(AiChatReplyDto {
+            reply: fallback_reply,
+            provider_used: "offline:heuristic".to_string(),
+            used_fallback: true,
+        })
+    }
+
+    fn rewrite_note(&self, raw_text: &str, mode: &str) -> DomainResult<AiNoteRewriteDto> {
+        let cleaned = raw_text.trim();
+        if cleaned.is_empty() {
+            return Err(DomainError::validation(
+                "AI_EMPTY_NOTE",
+                "Note content cannot be empty.",
+            ));
+        }
+
+        let mode_desc = match mode {
+            "bullets" => "gạch đầu dòng ý chính sắc nét, loại bỏ câu trùng lặp, ngắn gọn dễ quét (dùng <h4>, <ul>, <li>, <b>)",
+            "meeting" => "biên bản họp / thông báo chuẩn hành chính Việt Nam cực kỳ rõ ràng: mở đầu bằng <h3>BIÊN BẢN HỌP</h3> và dòng trích yếu <p><i>(V/v. ...)</i></p>, tiếp theo chia đúng 3 mục La Mã in đậm gồm <h4>I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN</h4> (dùng <ol><li><b>Thời gian:</b> ...</li><li><b>Địa điểm:</b> ...</li><li><b>Thành phần:</b> ...</li></ol> — mục nào chưa nêu rõ ghi 'Đang cập nhật'), <h4>II. NỘI DUNG VÀ CHƯƠNG TRÌNH</h4> (chia ý lớn bằng <p><b>1. ...</b></p>, <p><b>2. ...</b></p> kèm danh sách mốc giờ/chi tiết bằng <ul><li>...</li></ul>), và <h4>III. PHÂN CÔNG VÀ MỘT SỐ VIỆC LIÊN QUAN</h4> (chia nhóm công việc bằng <p><b>1. ...</b></p>, <p><b>2. ...</b></p> kèm <ul><li>...</li></ul> ghi rõ người phụ trách, hạn chót và lưu ý)",
+            _ => "biên tập lại thành các đoạn văn mạch lạc, tự chia xuống dòng hợp lý, loại bỏ lặp từ/câu thừa và in đậm mốc giờ/người phụ trách (dùng <p>, <b>)",
+        };
+
+        let user_prompt = format!(
+            "Biên tập ghi chú dưới đây bằng tiếng Việt tự nhiên theo kiểu {mode_desc}. KHÔNG copy nguyên xi câu lặp lại, KHÔNG đưa tiêu đề mục vào danh sách tasks. Chỉ dùng thẻ HTML cơ bản (<p>, <h3>, <h4>, <ol>, <ul>, <li>, <b>, <i>), tuyệt đối không dùng script hay style.\nTrả về JSON đúng mẫu:\n{{\"html\": \"<h3>...</h3>...\", \"tasks\": [\"Đầu việc hành động ngắn gọn 1\", \"Đầu việc 2\"]}}\n\nNội dung gốc:\n{cleaned}"
+        );
+
+        match self.try_call_llm("rewrite_note", user_prompt, true, None)? {
+            Some((resp, provider_label)) => {
+                let parsed =
+                    serde_json::from_str::<LlmNoteRewriteJson>(strip_code_fences(&resp.content))
+                        .map_err(|err| {
+                            DomainError::unexpected(
+                                "AI_NOTE_JSON_PARSE",
+                                format!("AI trả về định dạng chưa hợp lệ: {err}"),
+                            )
+                        })?;
+                Ok(AiNoteRewriteDto {
+                    html: parsed.html,
+                    tasks: parsed.tasks.into_iter().take(5).collect(),
+                    provider_used: provider_label,
+                    used_fallback: false,
+                })
+            }
+            None => Ok(AiNoteRewriteDto {
+                html: String::new(),
+                tasks: Vec::new(),
+                provider_used: "offline:heuristic".to_string(),
+                used_fallback: true,
+            }),
+        }
+    }
+
+    fn transcribe_audio(
+        &self,
+        file_name: &str,
+        mime_type: &str,
+        base64_audio: &str,
+        mode: &str,
+    ) -> DomainResult<AiAudioTranscribeDto> {
+        let cfg = self.settings_api.get_ai_config()?;
+        if cfg.provider != "gemini" || base64_audio.trim().is_empty() {
+            return Ok(AiAudioTranscribeDto {
+                transcript: String::new(),
+                html: String::new(),
+                tasks: Vec::new(),
+                provider_used: "offline:heuristic".to_string(),
+                used_fallback: true,
+            });
+        }
+
+        let user_prompt = format!(
+            "Hãy nghe kỹ đoạn ghi âm đính kèm (tệp \"{file_name}\"). Nếu trong đoạn âm thanh có giọng nói, hãy xuất lời tiếng Việt chính xác (transcript). Nếu chỉ là tiếng nhạc/không có lời nói, hãy ghi rõ trong transcript là \"(Đoạn âm thanh chỉ có nhạc/âm nền, không có lời nói)\". Sau đó biên tập thành HTML sạch theo kiểu '{mode}' (chỉ dùng <p>, <h4>, <ul>, <li>, <b>) và trích xuất tối đa 4 đầu việc cụ thể (để mảng rỗng nếu không có lời nói).\nTrả về JSON:\n{{\"transcript\": \"...\", \"html\": \"...\", \"tasks\": [\"...\"]}}"
+        );
+
+        let audio = Some(AiAudioAttachment {
+            mime_type: mime_type.to_string(),
+            base64_data: base64_audio.to_string(),
+        });
+
+        match self.try_call_llm("transcribe_audio", user_prompt, true, audio)? {
+            Some((resp, provider_label)) => {
+                let parsed = serde_json::from_str::<LlmAudioJson>(strip_code_fences(&resp.content))
+                    .map_err(|err| {
+                        DomainError::unexpected(
+                            "AI_AUDIO_JSON_PARSE",
+                            format!("Gemini trả về JSON âm thanh chưa hợp lệ: {err}"),
+                        )
+                    })?;
+                Ok(AiAudioTranscribeDto {
+                    transcript: parsed.transcript,
+                    html: parsed.html,
+                    tasks: parsed.tasks.into_iter().take(4).collect(),
+                    provider_used: provider_label,
+                    used_fallback: false,
+                })
+            }
+            None => Ok(AiAudioTranscribeDto {
+                transcript: String::new(),
+                html: String::new(),
+                tasks: Vec::new(),
+                provider_used: "offline:heuristic".to_string(),
+                used_fallback: true,
+            }),
+        }
+    }
+
+    fn plan_milestone_steps(&self, milestone_id: &str) -> DomainResult<AiMilestonePlanDto> {
+        let milestones = self.milestones_api.list_milestones()?;
+        let ms = milestones
+            .into_iter()
+            .find(|m| m.id == milestone_id)
+            .ok_or_else(|| {
+                DomainError::not_found(
+                    "MILESTONE_NOT_FOUND",
+                    format!("Milestone '{milestone_id}' was not found."),
+                )
+            })?;
+
+        let user_prompt = format!(
+            "Chia lộ trình ngược cho Mốc quan trọng \"{}\" (loại: {}, ngày đích: {}). Hãy tạo 3 đến 4 bước công việc cụ thể, ngắn gọn, có thể thực hiện ngay.\nTrả về JSON:\n{{\"steps\": [{{\"title\": \"Tên bước\", \"priority\": \"P1|P2|P3\", \"quadrant\": \"do_now|schedule\", \"estimate_minutes\": 60}}]}}",
+            ms.title, ms.kind, ms.target_date
+        );
+
+        let mut created_tasks = Vec::new();
+        if let Some((resp, provider_label)) =
+            self.try_call_llm("plan_milestone", user_prompt, true, None)?
+        {
+            let parsed =
+                serde_json::from_str::<LlmMilestonePlanJson>(strip_code_fences(&resp.content))
+                    .map_err(|err| {
+                        DomainError::unexpected(
+                            "AI_MILESTONE_JSON_PARSE",
+                            format!(
+                                "AI ({provider_label}) trả về JSON chia chặng chưa hợp lệ: {err}"
+                            ),
+                        )
+                    })?;
+            for step in parsed.steps.into_iter().take(5) {
+                let prio = step.priority.as_deref().unwrap_or("P2");
+                let est = step.estimate_minutes.unwrap_or(60).clamp(15, 240);
+                let raw = format!("[{}] {} !{prio} ~{est}m", ms.title, step.title.trim());
+                let task = self.tasks_api.quick_capture(QuickCaptureRequest {
+                    raw_input: raw,
+                    planned_date: Some(ms.target_date.clone()),
+                    default_quadrant: step.quadrant.or_else(|| Some("schedule".to_string())),
+                    auto_classify: Some(true),
+                })?;
+                let linked = self.tasks_api.manual_update(ManualUpdateTaskRequest {
+                    id: task.id,
+                    milestone_id: Some(Some(ms.id.clone())),
+                    ..ManualUpdateTaskRequest::default()
+                })?;
+                created_tasks.push(linked);
+            }
+            if !created_tasks.is_empty() {
+                return Ok(AiMilestonePlanDto {
+                    milestone_title: ms.title,
+                    created_tasks,
+                    provider_used: provider_label,
+                    used_fallback: false,
+                });
+            }
+        }
+
+        // Fallback offline 3 chang lo trinh nguoc
+        for (idx, step_title) in [
+            "Chặng 1: Chốt phạm vi & tài liệu đầu vào !P1 ~60m",
+            "Chặng 2: Triển khai phần nội dung trọng tâm !P1 ~90m",
+            "Chặng 3: Rà soát, hoàn thiện & bàn giao trước hạn !P2 ~45m",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let task = self.tasks_api.quick_capture(QuickCaptureRequest {
+                raw_input: format!("[{}] {step_title}", ms.title),
+                planned_date: Some(ms.target_date.clone()),
+                default_quadrant: Some(if idx == 0 { "do_now" } else { "schedule" }.to_string()),
+                auto_classify: Some(true),
+            })?;
+            let linked = self.tasks_api.manual_update(ManualUpdateTaskRequest {
+                id: task.id,
+                milestone_id: Some(Some(ms.id.clone())),
+                ..ManualUpdateTaskRequest::default()
+            })?;
+            created_tasks.push(linked);
+        }
+
+        Ok(AiMilestonePlanDto {
+            milestone_title: ms.title,
+            created_tasks,
+            provider_used: "offline:heuristic".to_string(),
+            used_fallback: true,
+        })
+    }
+
+    fn reclassify_task(&self, task_id: &str) -> DomainResult<AiReclassifyResultDto> {
+        let week_tasks = self.tasks_api.list_week()?;
+        let Some(target) = week_tasks.into_iter().find(|t| t.id == task_id) else {
+            return Err(DomainError::not_found(
+                "TASK_NOT_FOUND",
+                format!("Work item '{task_id}' was not found."),
+            ));
+        };
+
+        let user_prompt = format!(
+            "Phân loại công việc sau theo hồ sơ và luật cá nhân của người dùng.\nCông việc: \"{}\"\nThẻ hiện có: {:?}\nCác trường đang khóa Manual (không ghi đè): {:?}\n\nTrả về JSON đúng mẫu:\n{{\"category\": \"work|finance|health|family|personal\", \"priority\": \"P1|P2|P3|P4\", \"quadrant\": \"do_now|schedule|delegate|eliminate|someday\", \"estimate_minutes\": 45}}",
+            target.title, target.tags, target.locked_fields
+        );
+
+        if let Some((resp, provider_label)) =
+            self.try_call_llm("reclassify_task", user_prompt, true, None)?
+        {
+            let parsed =
+                serde_json::from_str::<LlmReclassifyJson>(strip_code_fences(&resp.content))
+                    .map_err(|err| {
+                        DomainError::unexpected(
+                            "AI_RECLASSIFY_JSON_PARSE",
+                            format!(
+                                "AI ({provider_label}) trả về JSON phân loại chưa hợp lệ: {err}"
+                            ),
+                        )
+                    })?;
+            let updated =
+                self.tasks_api
+                    .apply_ai_classification_unlocked(AiClassificationUpdate {
+                        id: task_id.to_string(),
+                        category: parsed.category,
+                        priority: parsed.priority,
+                        quadrant: parsed.quadrant,
+                        estimate_minutes: parsed.estimate_minutes,
+                    })?;
+            return Ok(AiReclassifyResultDto {
+                task: updated,
+                provider_used: provider_label,
+                used_fallback: false,
+            });
+        }
+
+        let updated = self.tasks_api.reclassify_unlocked(task_id)?;
+        Ok(AiReclassifyResultDto {
+            task: updated,
+            provider_used: "offline:heuristic".to_string(),
+            used_fallback: true,
+        })
+    }
+
+    fn get_token_usage_today(&self) -> DomainResult<AiTokenUsageDto> {
+        let cfg = self.settings_api.get_ai_config()?;
+        let sum = self
+            .repository
+            .summarize_token_usage_since(self.start_of_today_vn_utc_ms())?;
+        Ok(AiTokenUsageDto {
+            total_tokens_today: sum.total_tokens_today,
+            prompt_tokens_today: sum.prompt_tokens_today,
+            completion_tokens_today: sum.completion_tokens_today,
+            daily_token_limit: cfg.daily_token_limit,
+            estimated_usd_today: sum.estimated_usd_today,
+            calls_today: sum.calls_today,
+        })
+    }
+
+    fn list_learning_examples(&self) -> DomainResult<Vec<AiLearningExampleDto>> {
+        let rows = self.repository.list_learning_examples(50)?;
+        Ok(rows.iter().map(AiLearningExampleDto::from).collect())
+    }
+
+    fn add_learning_example(
+        &self,
+        request: CreateLearningExampleRequest,
+    ) -> DomainResult<AiLearningExampleDto> {
+        let input_text = request.input_text.trim().to_string();
+        let user_output = request.user_output.trim().to_string();
+        if input_text.is_empty() || user_output.is_empty() {
+            return Err(DomainError::validation(
+                "AI_LEARNING_EMPTY",
+                "Learning example input and preferred output cannot be empty.",
+            ));
+        }
+        let rec = AiLearningExampleRecord {
+            id: self.id_generator.next_id(),
+            kind: if request.kind.trim().is_empty() {
+                "classification".to_string()
+            } else {
+                request.kind.trim().to_string()
+            },
+            input_text,
+            ai_output: request.ai_output.trim().to_string(),
+            user_output,
+            created_at_utc: self.clock.now_utc_ms(),
+        };
+        self.repository.save_learning_example(&rec)?;
+        Ok(AiLearningExampleDto::from(&rec))
+    }
+
+    fn delete_learning_example(&self, id: &str) -> DomainResult<()> {
+        self.repository.delete_learning_example(id)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    // Regression test cho loi serde Option<Option<String>>: null phai thanh Some(None) de xoa planned_date
+    #[test]
+    fn defer_suggestion_payload_deserializes_explicit_null_as_some_none() {
+        let parsed: SuggestionPayload =
+            serde_json::from_str(r#"{"quadrant":"someday","planned_date":null}"#).unwrap();
+        assert_eq!(parsed.quadrant.as_deref(), Some("someday"));
+        assert_eq!(parsed.planned_date, Some(None));
+
+        let omitted: SuggestionPayload =
+            serde_json::from_str(r#"{"priority":"P1","quadrant":"do_now"}"#).unwrap();
+        assert_eq!(omitted.planned_date, None);
+    }
+
+    #[test]
+    fn strip_code_fences_extracts_clean_json() {
+        let fenced = "```json\n{\"score_0_100\":90}\n```";
+        assert_eq!(strip_code_fences(fenced), r#"{"score_0_100":90}"#);
+    }
+}

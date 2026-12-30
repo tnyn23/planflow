@@ -1,0 +1,12 @@
+[package]
+name = "planflow-tasks-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Chi phu thuoc building-blocks-domain (0 crate ben ngoai)
+[dependencies]
+planflow-building-blocks-domain = { workspace = true }
+
+[lints]
+workspace = true

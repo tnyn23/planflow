@@ -1,0 +1,15 @@
+[package]
+name = "planflow-settings-backup-application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+planflow-building-blocks-domain = { workspace = true }
+planflow-settings-backup-domain = { workspace = true }
+
+[lints]
+workspace = true

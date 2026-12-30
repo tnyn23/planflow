@@ -1,0 +1,18 @@
+[package]
+name = "planflow-settings-backup-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+keyring = { workspace = true }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+planflow-building-blocks-domain = { workspace = true }
+planflow-building-blocks-sqlite = { workspace = true }
+planflow-settings-backup-domain = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,1235 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   PlanFlow Design Tokens — Day: M1 Claude Terracotta | Night: NG1 Night Warm
+   Dong bo 100% voi docs/UI_UX_DESIGN_SPEC.md
+   ============================================================================ */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --pf-bg: #f7f3ea;
+  --pf-sidebar: #ebe6dc;
+  --pf-surface: rgba(255, 255, 255, 0.88);
+  --pf-card: #ffffff;
+  --pf-border: #dcd4c6;
+  --pf-rule: rgba(210, 200, 182, 0.56);
+  --pf-text: #2d2a24;
+  --pf-muted: #6e675b;
+
+  --pf-accent: #c96442;
+  --pf-accent-fg: #ffffff;
+  --pf-accent-soft: rgba(201, 100, 66, 0.14);
+  --pf-accent-glow: rgba(201, 100, 66, 0.28);
+  --pf-card-border-w: 1.5px;
+  --pf-card-shadow: 0 8px 22px rgba(30, 25, 20, 0.12);
+  --pf-surface-shadow: 0 4px 12px rgba(30, 25, 20, 0.08);
+  --pf-radius-card: 14px;
+  --pf-radius-btn: 10px;
+  --pf-radius-chip: 8px;
+
+  --pf-p1: #e05a5a;
+  --pf-p2: #d98a3c;
+  --pf-p3: #4f93d2;
+  --pf-p4: #7f929c;
+  --pf-success: #2f9e66;
+  --pf-danger: #d94a55;
+  --pf-purple: #7c3aed;
+
+  --pf-font-sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --pf-font-mono: "IBM Plex Mono", Consolas, monospace;
+
+  --pf-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --pf-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --pf-dur: 260ms;
+
+  /* Lucian UX/UI --ux-* Token Bridge (Light) */
+  --ux-page: var(--pf-bg);
+  --ux-surface: var(--pf-card);
+  --ux-surface-2: #f4efe6;
+  --ux-surface-3: var(--pf-sidebar);
+  --ux-ink: var(--pf-text);
+  --ux-ink-2: #5c564b;
+  --ux-ink-3: #8c8477;
+  --ux-line: rgba(45, 42, 36, 0.1);
+  --ux-line-2: rgba(45, 42, 36, 0.19);
+  --ux-accent: var(--pf-accent);
+  --ux-accent-2: var(--pf-p3);
+  --ux-accent-soft: var(--pf-accent-soft);
+  --ux-accent-ink: var(--pf-accent-fg);
+  --ux-mint: var(--pf-success);
+  --ux-warn: var(--pf-p2);
+  --ux-danger: var(--pf-danger);
+  --ux-shadow: rgba(45, 36, 24, 0.12);
+  --ux-shadow-strong: rgba(45, 36, 24, 0.28);
+  --ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ux-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --pf-bg: #1b1917;
+  --pf-sidebar: #141311;
+  --pf-surface: rgba(38, 35, 32, 0.88);
+  --pf-card: #262320;
+  --pf-border: #3d3731;
+  --pf-rule: rgba(82, 74, 66, 0.42);
+  --pf-text: #ede8e0;
+  --pf-muted: #9e9589;
+
+  --pf-accent: #e07a5f;
+  --pf-accent-fg: #141311;
+  --pf-accent-soft: rgba(224, 122, 95, 0.2);
+  --pf-accent-glow: rgba(224, 122, 95, 0.3);
+  --pf-card-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  --pf-surface-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  --pf-purple: #a78bfa;
+
+  /* Lucian UX/UI --ux-* Token Bridge (Dark) */
+  --ux-page: var(--pf-bg);
+  --ux-surface: var(--pf-card);
+  --ux-surface-2: #2f2b27;
+  --ux-surface-3: #3b3530;
+  --ux-ink: var(--pf-text);
+  --ux-ink-2: rgba(237, 232, 224, 0.72);
+  --ux-ink-3: rgba(237, 232, 224, 0.46);
+  --ux-line: rgba(255, 248, 240, 0.09);
+  --ux-line-2: rgba(255, 248, 240, 0.18);
+  --ux-accent: var(--pf-accent);
+  --ux-accent-2: #7db4ff;
+  --ux-accent-soft: var(--pf-accent-soft);
+  --ux-accent-ink: var(--pf-accent-fg);
+  --ux-mint: #6be0a6;
+  --ux-warn: #f0b26b;
+  --ux-danger: #ff7d8c;
+  --ux-shadow: rgba(0, 0, 0, 0.45);
+  --ux-shadow-strong: rgba(0, 0, 0, 0.72);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+  font-family: var(--pf-font-sans);
+  background-color: var(--pf-bg);
+  color: var(--pf-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.pf-mono {
+  font-family: var(--pf-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nen so ke dong B4 (28px) */
+.pf-ruled-canvas {
+  background-color: var(--pf-bg);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    var(--pf-rule) 28px
+  );
+}
+
+.pf-card {
+  background: var(--pf-card);
+  border: var(--pf-card-border-w) solid var(--pf-border);
+  border-radius: var(--pf-radius-card);
+  box-shadow: var(--pf-card-shadow);
+  transition:
+    transform var(--pf-dur) var(--pf-ease),
+    border-color var(--pf-dur) var(--pf-ease),
+    box-shadow var(--pf-dur) var(--pf-ease);
+}
+
+.pf-card:hover {
+  border-color: color-mix(in srgb, var(--pf-accent) 40%, var(--pf-border));
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+.pf-shell {
+  width: 100%;
+  padding: 18px 20px 96px 278px;
+  transition: padding-left 0.6s cubic-bezier(0.3, 1.3, 0.45, 1);
+  overflow-x: clip;
+}
+
+.pf-shell.is-rail {
+  padding-left: 106px;
+}
+
+/* ================= LUCIAN #417 Collapsible Sidebar (MIT) ================= */
+/* Lucian UX/UI Prompt #417 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#417 */
+.u417 {
+  position: fixed;
+  top: 72px;
+  left: 16px;
+  z-index: 25;
+  color: var(--pf-text);
+}
+
+@media (max-width: 780px) {
+  .pf-shell,
+  .pf-shell.is-rail {
+    padding: 14px 14px 96px;
+  }
+
+  .u417 {
+    position: relative;
+    top: auto;
+    left: auto;
+    margin: 12px 14px 0;
+  }
+
+  .u417-sb {
+    width: 100%;
+  }
+}
+
+.u417-sb {
+  position: relative;
+  width: 232px;
+  padding: 12px 10px 14px;
+  border-radius: 20px;
+  background: var(--ux-surface);
+  box-shadow:
+    0 0 0 1px var(--ux-line),
+    0 1px 2px var(--ux-shadow),
+    0 20px 40px -24px var(--ux-shadow-strong);
+  transition: width 0.6s cubic-bezier(0.3, 1.3, 0.45, 1);
+}
+
+.u417.is-rail .u417-sb {
+  width: 64px;
+}
+
+.u417-hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding-left: 7px;
+  margin-bottom: 10px;
+}
+
+.u417-mk {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--pf-accent), #d98a3c);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.u417-mk svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.u417-lb {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    opacity 0.3s var(--ux-ease) 0.12s,
+    transform 0.45s var(--ux-ease) 0.1s;
+}
+
+.u417.is-rail .u417-lb {
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.25s;
+}
+
+.u417-nav {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: calc(100vh - 170px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.u417-pl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--ux-surface-2);
+  box-shadow: inset 0 0 0 1px var(--ux-line);
+  transform: translateY(var(--py, 0px));
+  transition: transform 0.55s cubic-bezier(0.3, 1.45, 0.5, 1);
+  pointer-events: none;
+}
+
+.u417-group {
+  position: relative;
+}
+
+.u417-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.u417-it {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 30px 0 13px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ux-ink-3);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.u417.is-rail .u417-it {
+  padding: 0 10px 0 13px;
+}
+
+.u417-it:hover,
+.u417-it[aria-current="page"] {
+  color: var(--ux-ink);
+}
+
+.u417-bd {
+  position: absolute;
+  right: 28px;
+  top: 11px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--ux-accent);
+  color: var(--ux-accent-ink);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--ux-surface);
+  pointer-events: none;
+}
+
+.u417.is-rail .u417-bd {
+  right: auto;
+  left: 26px;
+  top: 5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 15px;
+}
+
+.u417-ch {
+  position: absolute;
+  right: 4px;
+  top: 8px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ux-ink-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: opacity 0.2s, background 0.15s, color 0.15s;
+}
+
+.u417-ch:hover {
+  background: color-mix(in srgb, var(--ux-ink) 7%, transparent);
+  color: var(--ux-ink);
+}
+
+.u417-ch svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.35s var(--ux-spring);
+}
+
+.u417-group.is-open .u417-ch svg {
+  transform: rotate(90deg);
+}
+
+.u417.is-rail .u417-ch {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.u417-sub-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.36s cubic-bezier(0.25, 1, 0.4, 1),
+    opacity 0.22s var(--ux-ease);
+}
+
+.u417-group.is-open .u417-sub-wrap {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.u417.is-rail .u417-group.is-open .u417-sub-wrap {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.u417-sub {
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 0 0 21px;
+  padding: 2px 0 4px 10px;
+  list-style: none;
+  border-left: 1.5px solid var(--ux-line);
+}
+
+.u417-sub-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ux-ink-3);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.15s, color 0.15s;
+}
+
+.u417-sub-btn:hover {
+  background: var(--ux-surface-2);
+  color: var(--ux-ink);
+}
+
+.u417-sub-btn.active {
+  background: var(--pf-accent-soft);
+  color: var(--ux-accent);
+}
+
+.u417-sub-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.u417-div {
+  height: 1px;
+  background: var(--ux-line);
+  margin: 8px 6px;
+}
+
+.u417-tg {
+  position: absolute;
+  right: -12px;
+  top: 20px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ux-surface);
+  box-shadow:
+    0 0 0 1px var(--ux-line-2),
+    0 2px 6px -2px var(--ux-shadow-strong);
+  color: var(--ux-ink-2);
+  cursor: pointer;
+  transition: transform 0.5s cubic-bezier(0.3, 1.6, 0.5, 1), color 0.2s;
+}
+
+.u417-tg:hover {
+  color: var(--ux-ink);
+  transform: scale(1.12);
+}
+
+.u417-tg svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.55s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.u417.is-rail .u417-tg svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 780px) {
+  .u417 {
+    position: static;
+    width: 100%;
+  }
+  .u417-sb {
+    width: 100% !important;
+  }
+  .u417-tg {
+    display: none;
+  }
+}
+
+/* ================= LUCIAN #435 Stacked Toast Notifications (MIT) ================= */
+/* Lucian UX/UI Prompt #435 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#435 */
+.u435 {
+  position: fixed;
+  right: 20px;
+  bottom: 86px;
+  z-index: 98;
+  width: 352px;
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.u435-rg {
+  position: relative;
+  width: 100%;
+  pointer-events: none;
+}
+
+.u435-t {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 8px 0 14px;
+  border-radius: 16px;
+  background: var(--ux-surface);
+  box-shadow:
+    0 0 0 1px var(--ux-line-2),
+    0 14px 30px -14px var(--ux-shadow-strong),
+    0 2px 6px -2px var(--ux-shadow);
+  transform-origin: 50% 100%;
+  transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(var(--s, 1));
+  opacity: var(--o, 1);
+  transition:
+    transform 0.62s cubic-bezier(0.3, 1.42, 0.52, 1),
+    opacity 0.3s var(--ux-ease);
+  user-select: none;
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.u435-t.is-drag {
+  transition: opacity 0.3s var(--ux-ease);
+  cursor: grabbing;
+}
+
+.u435-t > * {
+  transition: opacity 0.25s var(--ux-ease);
+}
+
+.u435-t.is-back > * {
+  opacity: 0;
+}
+
+.u435-ic {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.u435-ic > span {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  transition:
+    opacity 0.25s var(--ux-ease),
+    transform 0.45s cubic-bezier(0.34, 1.6, 0.5, 1);
+}
+
+.u435-ic .ok {
+  background: var(--ux-mint);
+  color: var(--ux-surface);
+}
+
+.u435-ic .bk {
+  background: var(--ux-surface-3);
+  color: var(--ux-ink-2);
+  opacity: 0;
+  transform: scale(0.4) rotate(-90deg);
+}
+
+.u435-ic svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.u435-ic .ok path {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 18;
+  animation: u435-draw 0.4s var(--ux-ease) 0.22s forwards;
+}
+
+@keyframes u435-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.u435-t.is-undo .u435-ic .ok {
+  opacity: 0;
+  transform: scale(0.4) rotate(90deg);
+}
+
+.u435-t.is-undo .u435-ic .bk {
+  opacity: 1;
+  transform: none;
+}
+
+.u435-tx {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.u435-tx b {
+  grid-area: 1 / 1;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    opacity 0.25s var(--ux-ease),
+    transform 0.35s var(--ux-ease),
+    filter 0.25s var(--ux-ease);
+}
+
+.u435-tx b + b {
+  opacity: 0;
+  transform: translateY(7px);
+  filter: blur(3px);
+}
+
+.u435-t.is-undo .u435-tx b:first-child {
+  opacity: 0;
+  transform: translateY(-7px);
+  filter: blur(3px);
+}
+
+.u435-t.is-undo .u435-tx b + b {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+.u435-un {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--ux-surface-2);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ux-ink);
+  cursor: pointer;
+}
+
+.u435-un:hover {
+  background: var(--ux-surface-3);
+}
+
+.u435-t.is-undo .u435-un {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.u435-x {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--ux-ink-3);
+  cursor: pointer;
+}
+
+.u435-x:hover {
+  background: var(--ux-surface-2);
+  color: var(--ux-ink);
+}
+
+.u435-pb {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.u435-pb i {
+  display: block;
+  height: 100%;
+  background: var(--ux-mint);
+  opacity: 0.85;
+  transform-origin: 0 50%;
+  animation: u435-pb linear forwards;
+}
+
+.u435-t.is-undo .u435-pb i {
+  background: var(--ux-ink-3);
+}
+
+@keyframes u435-pb {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.u435-rg.is-paused .u435-pb i {
+  animation-play-state: paused;
+}
+
+/* ================= Sticky Paper Notes (5 pastel tints) ================= */
+.pf-sticky-sheet {
+  border-radius: 16px;
+  border: 1.5px solid var(--paper-border, var(--pf-border));
+  background: var(--paper-bg, var(--pf-card));
+  box-shadow: var(--pf-card-shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.pf-paper-cream { --paper-bg: #fcfaf4; --paper-head: #f2ece0; --paper-border: #e5dccb; }
+.pf-paper-lavender { --paper-bg: #f4e8ff; --paper-head: #e6d1fa; --paper-border: #d5b8f2; }
+.pf-paper-butter { --paper-bg: #fef7d6; --paper-head: #f7e6a1; --paper-border: #ebd47a; }
+.pf-paper-mint { --paper-bg: #e7f7ef; --paper-head: #c8edd9; --paper-border: #a8dec1; }
+.pf-paper-sky { --paper-bg: #e8f3fe; --paper-head: #cce2fb; --paper-border: #aacdf7; }
+
+:root[data-theme="dark"] .pf-paper-cream { --paper-bg: #262520; --paper-head: #312f28; --paper-border: #403d34; }
+:root[data-theme="dark"] .pf-paper-lavender { --paper-bg: #2c2336; --paper-head: #3a2d49; --paper-border: #513e66; }
+:root[data-theme="dark"] .pf-paper-butter { --paper-bg: #302b1c; --paper-head: #3e3722; --paper-border: #574d2e; }
+:root[data-theme="dark"] .pf-paper-mint { --paper-bg: #1e2e27; --paper-head: #273d33; --paper-border: #375748; }
+:root[data-theme="dark"] .pf-paper-sky { --paper-bg: #1d2a38; --paper-head: #26384b; --paper-border: #36506b; }
+
+.pf-sticky-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--pf-muted);
+  font-style: italic;
+  pointer-events: none;
+}
+
+/* Khoi phuc style danh sach va tieu de bi Tailwind Preflight reset trong khung soan thao & Ban AI goi y */
+.pf-note-richtext p {
+  margin: 0 0 0.55em;
+}
+.pf-note-richtext p:last-child,
+.pf-note-richtext ul:last-child,
+.pf-note-richtext ol:last-child {
+  margin-bottom: 0;
+}
+.pf-note-richtext h1,
+.pf-note-richtext h2,
+.pf-note-richtext h3,
+.pf-note-richtext h4 {
+  font-weight: 700;
+  color: var(--pf-text);
+  margin: 0.85em 0 0.35em;
+  line-height: 1.35;
+}
+.pf-note-richtext h1:first-child,
+.pf-note-richtext h2:first-child,
+.pf-note-richtext h3:first-child,
+.pf-note-richtext h4:first-child {
+  margin-top: 0;
+}
+.pf-note-richtext h3 {
+  font-size: 1rem;
+  letter-spacing: 0.01em;
+  text-align: center;
+  margin-bottom: 0.2em;
+}
+.pf-note-richtext h3 + p:has(> i:only-child),
+.pf-note-richtext h3 + p:has(> em:only-child) {
+  text-align: center;
+  color: var(--pf-muted);
+  margin-bottom: 0.9em;
+}
+.pf-note-richtext h4 {
+  font-size: 0.9rem;
+  letter-spacing: 0.01em;
+}
+.pf-note-richtext ul {
+  list-style-type: disc;
+  list-style-position: outside;
+  padding-left: 1.35rem;
+  margin: 0.35em 0 0.65em;
+}
+.pf-note-richtext ol {
+  list-style-type: decimal;
+  list-style-position: outside;
+  padding-left: 1.35rem;
+  margin: 0.35em 0 0.65em;
+}
+.pf-note-richtext li {
+  display: list-item;
+  margin: 0.25em 0;
+}
+.pf-note-richtext li::marker {
+  color: var(--pf-accent);
+  font-weight: 700;
+}
+.pf-note-richtext blockquote {
+  margin: 0.5em 0;
+  padding: 0.35em 0.75em;
+  border-left: 3px solid var(--pf-accent);
+  background: color-mix(in srgb, var(--pf-accent) 8%, transparent);
+  border-radius: 0 8px 8px 0;
+}
+
+/* ================= Slim Spring Week Strip ================= */
+.pf-week-strip {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: repeat(7, 38px);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--pf-sidebar);
+}
+
+.pf-week-pill {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--pf-accent);
+  box-shadow: 0 4px 12px -4px var(--pf-accent);
+  transform: translateX(var(--wx, 0px));
+  transition: transform 0.42s cubic-bezier(0.3, 1.4, 0.5, 1);
+  pointer-events: none;
+}
+
+/* ================= Calendar Grid (minmax chống tràn) ================= */
+.pf-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* ================= Mood Reaction Picker (lvloper MIT, zero clip) ================= */
+/* From Uiverse.io by lvloper - https://uiverse.io/lvloper/modern-ladybug-94 */
+/* MIT License, Copyright (c) lvloper (Luciano Mizrahi) */
+.pf-mood-item {
+  position: relative;
+  width: 64px;
+  height: 68px;
+  overflow: visible;
+  text-align: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.pf-mood-circle {
+  position: absolute;
+  top: 6px;
+  left: 4px;
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 300ms ease, box-shadow 250ms ease;
+  transform-origin: top center;
+  box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.22);
+}
+
+.pf-mood-item:hover .pf-mood-circle,
+.pf-mood-item.active .pf-mood-circle {
+  transform: scale(0.6);
+  transform-origin: top center;
+}
+
+.pf-mood-item.active .pf-mood-circle {
+  box-shadow: 0 0 0 4px var(--pf-card), 0 0 0 7px var(--pf-accent);
+}
+
+.pf-mood-label {
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  transform: translate(-50%, 10px);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--pf-text);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease, transform 300ms ease;
+}
+
+.pf-mood-item:hover .pf-mood-label,
+.pf-mood-item.active .pf-mood-label {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* iOS Energy Slider (SL1) */
+.pf-ios-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+
+.pf-ios-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+/* Floating Pomodoro Morphing Widget ZM3 */
+.pf-pomo-float {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  z-index: 50;
+  height: 56px;
+  width: 56px;
+  border-radius: 999px;
+  background: var(--pf-card);
+  border: 2px solid var(--pf-accent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 0 5px;
+  gap: 10px;
+  transition: width 0.36s var(--pf-spring), border-radius 0.3s;
+}
+
+.pf-pomo-float:hover,
+.pf-pomo-float.expanded {
+  width: 278px;
+  border-radius: 28px;
+  padding: 0 12px 0 6px;
+}
+
+/* Floating Bottom AI Dock */
+.pf-ai-dock-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 52;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.pf-ai-dock-wrap > * {
+  pointer-events: auto;
+}
+
+/* AI Loading Spinner (cho nut nho) */
+.pf-ai-spinner {
+  border: 2px solid color-mix(in srgb, var(--pf-purple) 24%, transparent);
+  border-top-color: var(--pf-purple);
+  animation: pf-ai-spin 0.75s linear infinite;
+}
+
+@keyframes pf-ai-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Lucian UX/UI Prompt #453 — Thinking text (scoped .u453, light & dark) */
+.u453 {
+  position: relative;
+  width: 100%;
+  color: var(--ux-ink);
+}
+.u453-w {
+  width: 100%;
+}
+.u453-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 34px;
+  margin-left: -9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ux-ink-2);
+  cursor: pointer;
+  transition:
+    background-color 0.2s var(--ux-ease),
+    color 0.2s var(--ux-ease);
+}
+.u453-h:hover {
+  background: color-mix(in srgb, var(--ux-ink) 6%, transparent);
+  color: var(--ux-ink);
+}
+.u453 .u453-h:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
+}
+.u453-ic {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ux-accent);
+  transition: color 0.5s var(--ux-ease);
+}
+.u453-ic svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.u453.is-done .u453-ic {
+  color: var(--ux-ink-3);
+}
+.u453-tx {
+  display: grid;
+  min-width: 0;
+  text-align: left;
+}
+.u453-tx > span {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    opacity 0.4s var(--ux-ease),
+    transform 0.5s var(--ux-ease),
+    filter 0.4s var(--ux-ease);
+}
+.u453-a {
+  color: var(--ux-ink-3);
+  background: linear-gradient(
+    100deg,
+    var(--ux-ink-3) 0 36%,
+    var(--ux-ink) 50%,
+    var(--ux-ink-3) 64% 100%
+  );
+  background-size: 280% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: u453-sh 1.9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes u453-sh {
+  to {
+    background-position: 0 0;
+  }
+}
+.u453-b {
+  opacity: 0;
+  transform: translateY(7px);
+  filter: blur(3px);
+}
+.u453.is-done .u453-a {
+  opacity: 0;
+  transform: translateY(-7px);
+  filter: blur(3px);
+  pointer-events: none;
+}
+.u453.is-done .u453-b {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+.u453-cv {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-left: -2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.75;
+  transition: transform 0.45s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.u453-h[aria-expanded="true"] .u453-cv {
+  transform: rotate(90deg);
+}
+.u453-pn {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.5s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.u453-h[aria-expanded="true"] + .u453-pn {
+  grid-template-rows: 1fr;
+}
+.u453-in {
+  min-height: 0;
+  overflow: hidden;
+}
+.u453-ls {
+  margin: 4px 0 2px 8px;
+  padding: 1px 0 1px 17px;
+  border-left: 1.5px solid var(--ux-line-2);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.3s var(--ux-ease),
+    transform 0.45s var(--ux-ease);
+}
+.u453-h[aria-expanded="true"] + .u453-pn .u453-ls {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0.06s;
+}
+.u453-ln {
+  margin: 0;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(5px);
+  filter: blur(3px);
+  transition:
+    grid-template-rows 0.45s var(--ux-ease),
+    opacity 0.45s var(--ux-ease) 0.08s,
+    transform 0.55s cubic-bezier(0.3, 1.4, 0.5, 1) 0.08s,
+    filter 0.45s var(--ux-ease) 0.08s;
+}
+.u453-ln.is-on {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+.u453-ln > span {
+  min-height: 0;
+  overflow: hidden;
+}
+.u453-ln > span > span {
+  display: block;
+  padding: 3px 0;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--ux-ink-2);
+  transition: color 0.5s var(--ux-ease);
+}
+.u453.is-done .u453-ln > span > span {
+  color: var(--ux-ink-3);
+}
+.u453-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .u435-pb {
+    display: none;
+  }
+  .u453-a {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--ux-ink-2);
+  }
+}

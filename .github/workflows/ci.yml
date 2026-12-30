@@ -74,6 +74,11 @@ jobs:
         if: steps.detect.outputs.exists == 'true'
         run: cargo fmt --all -- --check
 
+      - name: Ensure frontendDist directory exists for Tauri macro check
+        if: steps.detect.outputs.exists == 'true'
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path dist | Out-Null
+
       - name: Run Clippy (Warnings as Errors)
         if: steps.detect.outputs.exists == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings

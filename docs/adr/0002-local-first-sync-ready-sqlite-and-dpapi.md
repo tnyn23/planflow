@@ -20,8 +20,8 @@ PlanFlow phải chạy ổn định 100% offline trên máy Windows của ngư�
    - Không tạo Generic Repository hay ORM nặng; mỗi module tự viết SQL parameterized adapter cụ thể tại tầng `infrastructure`.
 2. **Schema Sync-Ready ngay từ `v0.1`:**
    - Mọi bảng dữ liệu nghiệp vụ sử dụng khóa chính `id TEXT PRIMARY KEY` sinh từ **UUID v4**, kèm 3 cột `created_at_utc INTEGER`, `updated_at_utc INTEGER`, `deleted_at_utc INTEGER NULL` (phục vụ cả Soft-Delete 30 ngày `BR-004` lẫn xung đột đồng bộ LWW sau này).
-3. **Bảo vệ API Key bằng Windows DPAPI:**
-   - Mã hóa API key bằng `CryptProtectData` (scope CurrentUser của Windows DPAPI) trước khi lưu trữ cục bộ; không bao giờ đưa bí mật này vào `planflow.db`, log, thông báo lỗi IPC hay file xuất `.planflow.zip`.
+3. **Bảo vệ API Key bằng Windows Credential Manager / DPAPI (`keyring`):**
+   - Lưu API key an toàn thông qua Windows Credential Manager (crate `keyring` feature `windows-native`, chuẩn bảo vệ CurrentUser của Windows, tuân thủ tuyệt đối `unsafe_code = "forbid"` trong toàn bộ Cargo workspace); không bao giờ đưa bí mật này vào `planflow.db`, log, thông báo lỗi IPC hay file xuất sao lưu JSON/`.planflow.zip`.
 4. **Sao lưu an toàn (`BK3`):**
    - Tạo snapshot hằng ngày bằng SQLite Online Backup API (tránh lỗi hỏng file khi WAL đang ghi), tự xoay vòng giữ 14 bản gần nhất.
 

@@ -1,0 +1,14 @@
+[package]
+name = "planflow-building-blocks-sqlite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Chi duoc su dung boi lop *_infrastructure va tang host src-tauri
+[dependencies]
+rusqlite = { workspace = true }
+
+planflow-building-blocks-domain = { workspace = true }
+
+[lints]
+workspace = true

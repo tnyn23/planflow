@@ -1,0 +1,69 @@
+# Cau hinh Cargo Workspace cho PlanFlow (Clean Architecture + Modular Monolith + Tauri v2)
+[workspace]
+resolver = "2"
+members = [
+    "crates/building_blocks/domain",
+    "crates/building_blocks/sqlite",
+    "crates/modules/tasks/domain",
+    "crates/modules/tasks/application",
+    "crates/modules/tasks/infrastructure",
+    "crates/modules/milestones/domain",
+    "crates/modules/milestones/application",
+    "crates/modules/milestones/infrastructure",
+    "crates/modules/ai_review/domain",
+    "crates/modules/ai_review/application",
+    "crates/modules/ai_review/infrastructure",
+    "crates/modules/settings_backup/domain",
+    "crates/modules/settings_backup/application",
+    "crates/modules/settings_backup/infrastructure",
+    "src-tauri",
+    "tests/architecture_tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal workspace crates
+planflow-building-blocks-domain = { path = "crates/building_blocks/domain" }
+planflow-building-blocks-sqlite = { path = "crates/building_blocks/sqlite" }
+
+planflow-tasks-domain = { path = "crates/modules/tasks/domain" }
+planflow-tasks-application = { path = "crates/modules/tasks/application" }
+planflow-tasks-infrastructure = { path = "crates/modules/tasks/infrastructure" }
+
+planflow-milestones-domain = { path = "crates/modules/milestones/domain" }
+planflow-milestones-application = { path = "crates/modules/milestones/application" }
+planflow-milestones-infrastructure = { path = "crates/modules/milestones/infrastructure" }
+
+planflow-ai-review-domain = { path = "crates/modules/ai_review/domain" }
+planflow-ai-review-application = { path = "crates/modules/ai_review/application" }
+planflow-ai-review-infrastructure = { path = "crates/modules/ai_review/infrastructure" }
+
+planflow-settings-backup-domain = { path = "crates/modules/settings_backup/domain" }
+planflow-settings-backup-application = { path = "crates/modules/settings_backup/application" }
+planflow-settings-backup-infrastructure = { path = "crates/modules/settings_backup/infrastructure" }
+
+# Approved external crates (MIT / Apache-2.0)
+keyring = { version = "3", features = ["windows-native"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+toml = "0.8"
+ureq = { version = "2", features = ["json"] }
+uuid = { version = "1", features = ["v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"

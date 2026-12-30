@@ -1,0 +1,32 @@
+[package]
+name = "planflow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "planflow_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tauri = { workspace = true }
+
+planflow-ai-review-application = { workspace = true }
+planflow-ai-review-infrastructure = { workspace = true }
+planflow-building-blocks-domain = { workspace = true }
+planflow-building-blocks-sqlite = { workspace = true }
+planflow-milestones-application = { workspace = true }
+planflow-milestones-infrastructure = { workspace = true }
+planflow-settings-backup-application = { workspace = true }
+planflow-settings-backup-domain = { workspace = true }
+planflow-settings-backup-infrastructure = { workspace = true }
+planflow-tasks-application = { workspace = true }
+planflow-tasks-infrastructure = { workspace = true }
+
+[lints]
+workspace = true

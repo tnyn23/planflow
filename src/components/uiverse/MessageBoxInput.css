@@ -1,0 +1,124 @@
+/*
+ * From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/good-donkey-28
+ * MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
+ * MB2: tu thich ung ca M1 Ngay & NG1 Dem cua PlanFlow
+ */
+.pf-msgbox {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background-color: var(--pf-card);
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--pf-border);
+  box-shadow: var(--pf-surface-shadow);
+  transition: border-color 0.25s ease;
+}
+
+.pf-msgbox:focus-within {
+  border-color: var(--pf-accent);
+}
+
+.pf-msgbox-attach {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin-right: 6px;
+}
+
+.pf-msgbox-attach-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.pf-msgbox-attach-btn svg {
+  height: 18px;
+  width: 18px;
+}
+
+.pf-msgbox-attach-btn svg path,
+.pf-msgbox-attach-btn svg circle {
+  stroke: var(--pf-muted);
+  transition: all 0.3s;
+}
+
+.pf-msgbox-attach-btn:hover svg path,
+.pf-msgbox-attach-btn:hover svg circle {
+  stroke: var(--pf-accent);
+}
+
+.pf-msgbox-tooltip {
+  position: absolute;
+  top: -36px;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+  color: var(--pf-accent-fg);
+  font-size: 11px;
+  white-space: nowrap;
+  background-color: var(--pf-text);
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: opacity 0.2s;
+}
+
+.pf-msgbox-attach-btn:hover .pf-msgbox-tooltip {
+  opacity: 1;
+}
+
+.pf-msgbox-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background-color: transparent;
+  outline: none;
+  border: none;
+  padding-left: 6px;
+  color: var(--pf-text);
+  font-size: 14px;
+}
+
+.pf-msgbox-input::placeholder {
+  color: var(--pf-muted);
+}
+
+.pf-msgbox-send {
+  width: 32px;
+  height: 32px;
+  background-color: transparent;
+  outline: none;
+  border: none;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.25s;
+}
+
+.pf-msgbox-send svg {
+  height: 18px;
+  width: 18px;
+  transition: all 0.25s;
+}
+
+.pf-msgbox-send svg path {
+  stroke: var(--pf-muted);
+  transition: all 0.25s;
+}
+
+.pf-msgbox-input:focus ~ .pf-msgbox-send svg path,
+.pf-msgbox-input:valid ~ .pf-msgbox-send svg path,
+.pf-msgbox-send:hover svg path {
+  fill: var(--pf-accent-soft);
+  stroke: var(--pf-accent);
+}

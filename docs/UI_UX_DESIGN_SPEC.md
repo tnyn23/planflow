@@ -283,3 +283,25 @@ Mọi thư viện và snippet bên dưới đều dùng giấy phép **MIT** ho�
 3. **Kiểm tra Khóa Sửa Tay (`BR-002`):** Đổi tay `Priority` / `Quadrant` / `EstimatedMinutes` luôn bật khóa `🔒 Manual`; AI chỉ gợi ý và bỏ qua mục đang khóa.
 4. **Kiểm tra Khả năng Truy cập & Reduced Motion:** Toàn bộ Lucian & Uiverse components hoạt động trọn vẹn bằng bàn phím (`Tab`, `Enter`, `Space`, phím mũi tên, `Esc`) và không bị kẹt trạng thái khi bật `prefers-reduced-motion: reduce`.
 5. **Kiểm tra Bản Quyền & Không Xung Đột CSS:** Giữ đầy đủ comment MIT License cho từng file Uiverse & Lucian; mọi style nằm gọn trong tiền tố `.pf-*` và `.uNNN`.
+
+---
+
+## 8. Bổ Sung Chốt Cuối v0.2 (Từ Bản Xem Trước Tương Tác `PlanFlow_Full_UI_Preview.html`)
+
+Các tinh chỉnh trải nghiệm thực tế sau khi kiểm thử trực tiếp toàn bộ 6 màn hình:
+
+1. **Thanh bên Thu gọn 5 Nhóm (`Lucian UX/UI Prompt #417`, MIT):**
+   - Thay thanh tab ngang cũ bằng thanh bên trái thu gọn lò xo (`232px ↔ 64px`) theo cơ chế **Accordion mở 1 nhánh**: **Tổng quan**, **Kế hoạch ▾** (*Hôm nay*, *Tuần này 2×2*, *Lịch & Âm lịch*, *Đang chờ phản hồi*), **Ghi chú ▾** (*3 ghi chú gần nhất*), **Mục tiêu ▾** (*Mốc quan trọng*, *Thói quen 5 tuần*, *Hũ Thành Tựu*) và **Cài đặt**.
+2. **Thanh Trợ lý AI Nổi Gọn Ở Đáy (`Ctrl+J`):**
+   - Gỡ cột AI chiếm `330px` bên phải và nút `Ẩn/Hiện AI` trên đầu trang; chuyển sang thanh Dock nổi ở giữa đáy màn hình (hiện điểm tải `88/100`, mở popover nổi không đẩy lệch trang chính).
+3. **Thông Báo Lưu Xếp Chồng & Hoàn Tác Thật (`Lucian UX/UI Prompt #435`, MIT):**
+   - Thay toast cũ bằng bộ thông báo xếp chồng tối đa 3 thẻ ở góc dưới phải (phía trên Pomodoro orb), tự vẽ dấu tick, thanh thời gian `5s` tạm dừng khi rê chuột, vuốt ngang để đóng, và nút **`Hoàn tác`** khôi phục dữ liệu thật.
+4. **Phân Loại Tự Động Kiểu A + Menu Sổ Xuống 1 Chạm Trên Thẻ Việc:**
+   - Gõ tự do công việc hằng ngày → Rust tự phân loại 5 nhóm (`Công việc`, `Tài chính`, `Sức khỏe`, `Gia đình`, `Cá nhân`), `P1–P4`, ô Eisenhower, thời lượng và nhãn `AI gợi ý`.
+   - Bấm vào chip **Nhóm / Ưu tiên / Ma trận / Mốc / `#Thẻ`** mở menu sổ xuống nhỏ chọn thẳng 1 chạm (đa chọn `#Thẻ` + thêm thẻ mới) và tự khóa `Manual` (`BR-002`).
+5. **Lịch Kiểu iPhone & Dải Tuần Trượt Lò Xo Mảnh:**
+   - Tab **Lịch**: lưới 42 ô `minmax(0, 1fr)` chống tràn, chọn Tháng/Năm/`Hôm nay`, chấm màu sự kiện + Âm lịch, form **`+ Thêm đánh dấu`** và đổi ngày trực tiếp cho cả đánh dấu lẫn công việc.
+   - Tab **Hôm nay**: dải 7 ngày mảnh `38×38px` có viên thuốc trượt lò xo, nút `‹/›` chuyển tuần, và 1 nút mở lịch `Lucian #431` (bỏ nút chọn ngày trùng lặp).
+6. **Trang Ghi Chú Giấy Dán + Ghi Âm / Tải File Ghi Âm + So Sánh AI 2 Cột:**
+   - Giấy dán 5 tông pastel (Tím oải hương, Kem giấy ấm, Vàng nắng, Xanh bạc hà, Xanh da trời), soạn Rich Text (`B/I/U/S/List`), nút `Screenshot` + dán ảnh `Ctrl+V`, kéo-thả tệp thật `#432`, nút **Ghim nổi (`Pin`)**.
+   - Hỗ trợ **Ghi âm trực tiếp** lẫn **Tải file ghi âm (`.mp3`, `.wav`, `.m4a`, `.webm`...)** → nghe lại trực tiếp, tự xuất lời vào **Bản của mình** (trái) và mở **Bản AI gợi ý • Tự chia dòng** (phải) với 3 kiểu (`Chia đoạn` / `Gạch đầu dòng` / `Biên bản họp`), sửa trực tiếp, tách đầu việc và bấm **`OK — Đưa lên bản chính`** (có `Hoàn tác`).

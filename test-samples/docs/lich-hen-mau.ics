@@ -1,0 +1,17 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//PlanFlow//Student Sample Calendar//VI
+BEGIN:VEVENT
+DTSTART:20270101T020000Z
+DTEND:20270101T033000Z
+SUMMARY:Hop nhom Do an tot nghiep & gap thay Tuan
+LOCATION:Phong bo mon tang 3
+DESCRIPTION:Tong duyet slide tien do va chot ban thao Chuong 1-3 cung Nam, Linh.
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20270103T100000Z
+DTEND:20270103T103000Z
+SUMMARY:Han nop ban thao Chuong 1-3 Do an tot nghiep
+DESCRIPTION:Nop file PDF len cong thong tin sinh vien truoc 17:00.
+END:VEVENT
+END:VCALENDAR

@@ -1,0 +1,17 @@
+[package]
+name = "planflow-milestones-infrastructure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+
+planflow-building-blocks-domain = { workspace = true }
+planflow-building-blocks-sqlite = { workspace = true }
+planflow-milestones-application = { workspace = true }
+planflow-milestones-domain = { workspace = true }
+
+[lints]
+workspace = true

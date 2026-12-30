@@ -4,7 +4,7 @@ Lộ trình chia sản phẩm thành **4 mốc phát hành tăng dần** — m�
 
 ---
 
-## Mốc `v0.1` — Lõi Công việc, Kế hoạch Ngày/Tuần & AI Heuristic Offline (MVP Chạy Thật)
+## Mốc `v0.1` — Lõi Công việc, Kế hoạch Ngày/Tuần & AI Heuristic Offline (MVP Chạy Thật) — *Đã triển khai*
 
 **Mục tiêu:** Dùng được PlanFlow ngay hằng ngày trên Windows để ghi việc, lên kế hoạch Ngày/Tuần, khóa sửa tay và nhận đánh giá tải làm việc hoàn toàn offline.
 
@@ -21,7 +21,7 @@ Lộ trình chia sản phẩm thành **4 mốc phát hành tăng dần** — m�
 
 ---
 
-## Mốc `v0.2` — Dashboard Buồng lái, Lịch Âm UTC+7, Timeline & Ghi chú Block Cốt lõi
+## Mốc `v0.2` — Dashboard Buồng lái, Lịch Âm UTC+7, Timeline, Ghi chú + Ghi âm AI & AI Tự Phân loại — *Đã triển khai*
 
 **Mục tiêu:** Hoàn thiện bức tranh tổng thể theo ngày/tháng và không gian ghi chú gắn chặt với công việc.
 
@@ -37,7 +37,7 @@ Lộ trình chia sản phẩm thành **4 mốc phát hành tăng dần** — m�
 
 ---
 
-## Mốc `v0.3` — AI LLM Đa Nhà Cung Cấp, Token Guard, Đồng bộ Markdown 2 Chiều & Thói quen
+## Mốc `v0.3` — AI LLM Đa Nhà Cung Cấp, Token Guard, Kho Key Windows & Tự học Cá Nhân Hóa — *Đã triển khai phần AI & Tự học*
 
 **Mục tiêu:** Bật sức mạnh AI Strict Mentor trực tuyến an toàn (vẫn giữ fallback offline) và hoàn chỉnh luồng ghi chú ↔ file `.md`.
 

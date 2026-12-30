@@ -1,0 +1,14 @@
+[package]
+name = "planflow-milestones-application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+
+planflow-building-blocks-domain = { workspace = true }
+planflow-milestones-domain = { workspace = true }
+
+[lints]
+workspace = true

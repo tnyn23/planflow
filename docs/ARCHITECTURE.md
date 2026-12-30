@@ -40,6 +40,7 @@ flowchart TB
 
         subgraph RustCore ["Rust Cargo Workspace (Clean Architecture + Modular Monolith)"]
             BB["building_blocks/domain (DomainError, Clock - 0 external crates)"]
+            BBSql["building_blocks/sqlite (SharedSqliteDb WAL + Migrations - Infra only)"]
             Mods["6 Vertical Modules: tasks | notes | milestones | habits | ai_review | settings_backup"]
         end
     end
@@ -340,12 +341,12 @@ Mọi Tauri Command trả về `Result<T, ApiError>`, trong đó `ApiError` đư
 
 | Nhóm Command | Các lệnh IPC chính (`invoke`) | Sự kiện đẩy về UI (`listen`) |
 |---|---|---|
-| **Tasks & Timebox** | `tasks_list_by_day`, `tasks_list_week`, `tasks_quick_capture`, `tasks_create`, `tasks_manual_update`, `tasks_unlock_field`, `tasks_soft_delete`, `tasks_rollover_yesterday`, `pomodoro_log_session` | `planflow://work-item-changed` |
-| **Milestones & Calendar** | `milestones_list`, `milestones_create`, `milestones_update`, `calendar_month_with_lunar`, `calendar_export_ics`, `calendar_import_ics` | `planflow://milestone-changed` |
-| **Notes & Markdown** | `notes_list_paginated`, `notes_get_with_backlinks`, `notes_save`, `notes_upload_attachment`, `notes_sync_markdown_folder`, `reading_list_upsert` | `planflow://note-synced` |
-| **Habits, Mood & Wins** | `habits_heatmap_5w`, `habits_toggle_log`, `mood_upsert_today`, `wins_list_and_export`, `dashboard_summary` | `planflow://dashboard-refresh` |
-| **AI Review & Chat** | `ai_run_daily_review`, `ai_apply_suggestion`, `ai_backplan_milestone`, `ai_decompose_task`, `ai_chat_send`, `ai_token_usage_summary` | `planflow://ai-stream-chunk` |
-| **Settings & Backup** | `settings_get`, `settings_update`, `secrets_save_api_key_dpapi`, `backup_create_snapshot`, `backup_export_zip`, `backup_import_zip`, `trash_list`, `trash_restore`, `report_export_a4_pdf` | `planflow://theme-auto-switched` |
+| **Tasks & Timebox** | `tasks_list_by_day`, `tasks_list_week`, `tasks_count_yesterday_unfinished`, `tasks_quick_capture`, `tasks_manual_update`, `tasks_unlock_field`, `tasks_soft_delete`, `tasks_rollover_yesterday` *(v0.2+: `pomodoro_log_session`)* | `planflow://work-item-changed` |
+| **Milestones & Calendar** | `milestones_list`, `milestones_create`, `milestones_update`, `milestones_soft_delete` *(v0.2+: `calendar_month_with_lunar`, `calendar_export_ics`, `calendar_import_ics`)* | `planflow://milestone-changed` |
+| **Notes & Markdown** | *(v0.2+)* `notes_list_paginated`, `notes_get_with_backlinks`, `notes_save`, `notes_upload_attachment`, `notes_sync_markdown_folder`, `reading_list_upsert` | `planflow://note-synced` |
+| **Habits, Mood & Wins** | *(v0.2–v0.3)* `habits_heatmap_5w`, `habits_toggle_log`, `mood_upsert_today`, `wins_list_and_export`, `dashboard_summary` | `planflow://dashboard-refresh` |
+| **AI Review & Chat** | `ai_run_daily_review`, `ai_get_latest_review`, `ai_apply_suggestion` *(v0.3+: `ai_backplan_milestone`, `ai_decompose_task`, `ai_chat_send`, `ai_token_usage_summary`)* | `planflow://ai-stream-chunk` |
+| **Settings & Backup** | `settings_get`, `settings_update` *(v0.3–v0.4: `secrets_save_api_key_dpapi`, `backup_create_snapshot`, `backup_export_zip`, `backup_import_zip`, `trash_list`, `trash_restore`, `report_export_a4_pdf`)* | `planflow://theme-auto-switched` |
 
 ---
 
