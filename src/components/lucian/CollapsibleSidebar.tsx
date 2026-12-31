@@ -1,6 +1,6 @@
 // Lucian UX/UI Prompt #417 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#417
 // Thanh ben thu gon lo xo (232px <-> 64px) voi 5 nhom thong minh theo co che Accordion mo 1 nhanh
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 
 import { PAPER_THEMES } from "../../lib/helpers";
 import { tr } from "../../lib/i18n";
@@ -49,7 +49,6 @@ export function CollapsibleSidebar() {
   const navRef = useRef<HTMLUListElement | null>(null);
   const pillRef = useRef<HTMLLIElement | null>(null);
   const lastPyRef = useRef<number | null>(null);
-  const [showAllNotes, setShowAllNotes] = useState(false);
 
   const openTodayCount = dayTasks.filter((t) => t.status !== "done").length;
   const waitCount = weekTasks.filter((t) => Boolean(t.waiting_for_person)).length;
@@ -62,6 +61,13 @@ export function CollapsibleSidebar() {
         : activeTab === "converter"
           ? "converter"
           : "notes";
+
+  // Sidebar luon giu co dinh toi da 3 ghi chu gan nhat (uu tien ghi chu dang mo), tranh bung tran khi co 1000+ ghi chu
+  const sidebarNotes = (() => {
+    const activeNote = extras.notes.find((n) => n.id === activeNoteId);
+    const rest = extras.notes.filter((n) => n.id !== activeNoteId);
+    return (activeNote ? [activeNote, ...rest] : extras.notes).slice(0, 3);
+  })();
 
   const groups: SidebarGroup[] = [
     {
@@ -151,7 +157,7 @@ export function CollapsibleSidebar() {
         if (!sidebarRail) setSidebarOpenGroup("notes");
       },
       subs: [
-        ...(showAllNotes ? extras.notes : extras.notes.slice(0, 3)).map((n) => {
+        ...sidebarNotes.map((n) => {
           const pt = PAPER_THEMES.find((p) => p.id === n.paper) ?? PAPER_THEMES[0];
           return {
             key: n.id,
@@ -165,24 +171,18 @@ export function CollapsibleSidebar() {
             },
           };
         }),
-        ...(extras.notes.length > 3
+        ...(extras.notes.length > 0
           ? [
               {
                 key: "notes-all",
-                label: showAllNotes ? "Thu gọn" : `Xem tất cả (${extras.notes.length})`,
+                label: `Kho Ghi chú (${extras.notes.length})`,
                 active: false,
                 onClick: () => {
-                  const next = !showAllNotes;
-                  setShowAllNotes(next);
                   setActiveTab("notes");
                   setSidebarOpenGroup("notes");
-                  if (next) {
-                    window.setTimeout(() => {
-                      document
-                        .getElementById("sec-notes-list")
-                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    }, 60);
-                  }
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new Event("planflow:open-notes-library"));
+                  }, 60);
                 },
               },
             ]
