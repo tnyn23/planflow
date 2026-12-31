@@ -1,5 +1,6 @@
-// Cac hang so nghiep vu, lich am uoc tinh, am thanh 60ms va bo chia dong AI cho Ghi chu
-import type { TaskCategory } from "./ipc";
+// Cac hang so nghiep vu, lich am UTC+7, am thanh 60ms va bo chia dong AI cho Ghi chu
+import { formatLunarLabel } from "./lunar.ts";
+import type { TaskCategory } from "./ipc.ts";
 
 export const TASK_CATEGORIES: { id: TaskCategory; label: string; color: string }[] = [
   { id: "work", label: "Công việc", color: "#c96442" },
@@ -67,21 +68,9 @@ export function formatViDate(iso: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-// Uoc tinh nhanh ngay Am lich UTC+7 (shortcut: bang quy doi xap xi cho lich thang, nang cap bang Ho Ngoc Duc khi can do chinh xac thien van)
+// Chuyen doi ngay Am lich Viet Nam UTC+7 chinh xac theo thuat toan Ho Ngoc Duc
 export function approxLunarLabel(y: number, m0: number, d: number): string {
-  const base = Date.UTC(2026, 11, 30); // 2026-12-30 = 21/11 AL
-  const diffDays = Math.round((Date.UTC(y, m0, d) - base) / 86_400_000);
-  let ld = 21 + diffDays;
-  let lm = 11;
-  while (ld > 30) {
-    ld -= 30;
-    lm = (lm % 12) + 1;
-  }
-  while (ld < 1) {
-    ld += 30;
-    lm = lm === 1 ? 12 : lm - 1;
-  }
-  return ld === 1 ? `1/${lm} ÂL` : `${ld}/${lm} ÂL`;
+  return formatLunarLabel(y, m0, d);
 }
 
 export function formatRecTime(sec: number): string {
@@ -130,6 +119,82 @@ export type AiNoteMode = "paragraphs" | "bullets" | "meeting";
 
 export function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
+}
+
+// Chuyen Markdown co ban tu AI (tieu de, in dam, in nghieng, danh sach, code) sang HTML an toan (escape truoc, khong can DOM)
+export function markdownToSafeHtml(raw: string): string {
+  if (!raw || !raw.trim()) return "";
+  const formatInline = (text: string): string => {
+    let s = escapeHtml(text);
+    s = s.replace(
+      /`([^`]+)`/g,
+      '<code style="padding:1px 4px;border-radius:4px;background:rgba(0,0,0,0.06);font-family:var(--pf-font-mono);font-size:0.92em">$1</code>',
+    );
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<i>$2</i>");
+    return s;
+  };
+
+  // Xu ly ca truong hop LLM tra tieu de ### tren cung mot dong
+  const normalized = raw.replace(/\r\n/g, "\n").replace(/\s+(#{1,4}\s+)/g, "\n$1");
+  const lines = normalized.split("\n");
+  const out: string[] = [];
+  let listType: "ul" | "ol" | null = null;
+  let paraLines: string[] = [];
+
+  const flushPara = () => {
+    if (paraLines.length === 0) return;
+    out.push(`<p>${paraLines.map(formatInline).join("<br/>")}</p>`);
+    paraLines = [];
+  };
+  const closeList = () => {
+    if (!listType) return;
+    out.push(`</${listType}>`);
+    listType = null;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushPara();
+      closeList();
+      continue;
+    }
+    const headingMatch = /^#{1,4}\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      flushPara();
+      closeList();
+      out.push(`<h4>${formatInline(headingMatch[1])}</h4>`);
+      continue;
+    }
+    const ulMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+    if (ulMatch) {
+      flushPara();
+      if (listType !== "ul") {
+        closeList();
+        out.push("<ul>");
+        listType = "ul";
+      }
+      out.push(`<li>${formatInline(ulMatch[1])}</li>`);
+      continue;
+    }
+    const olMatch = /^\d+\.\s+(.+)$/.exec(trimmed);
+    if (olMatch) {
+      flushPara();
+      if (listType !== "ol") {
+        closeList();
+        out.push("<ol>");
+        listType = "ol";
+      }
+      out.push(`<li>${formatInline(olMatch[1])}</li>`);
+      continue;
+    }
+    closeList();
+    paraLines.push(trimmed);
+  }
+  flushPara();
+  closeList();
+  return out.join("");
 }
 
 const ALLOWED_NOTE_TAGS = new Set([
@@ -289,4 +354,123 @@ export function downloadTextFile(filename: string, content: string, mime: string
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+export type NoteKind = "daily" | "meeting" | "study" | "personal";
+
+export const NOTE_KIND_META: Record<NoteKind, { label: string; color: string }> = {
+  daily: { label: "Nhật ký ngày", color: "#c96442" },
+  meeting: { label: "Biên bản họp", color: "#4f93d2" },
+  study: { label: "Học tập", color: "#2f9e66" },
+  personal: { label: "Cá nhân", color: "#8b5cf6" },
+};
+
+// Suy ra ngay (YYYY-MM-DD) va loai ghi chu cho ca ghi chu cu chua luu metadata
+export function inferNoteMeta(
+  note: { id: string; title: string; path?: string[]; date?: string; kind?: NoteKind },
+  fallbackDate: string,
+): { date: string; kind: NoteKind } {
+  let date = note.date && /^\d{4}-\d{2}-\d{2}$/.test(note.date) ? note.date : "";
+  if (!date) {
+    const vnMatch = /(\d{2})\/(\d{2})\/(\d{4})/.exec(note.title || "");
+    if (vnMatch) {
+      date = `${vnMatch[3]}-${vnMatch[2]}-${vnMatch[1]}`;
+    } else {
+      const isoMatch = /(\d{4}-\d{2}-\d{2})/.exec(note.id || "");
+      if (isoMatch) {
+        date = isoMatch[1];
+      } else {
+        const tsMatch = /(\d{13})/.exec(note.id || "");
+        if (tsMatch) {
+          const dt = new Date(Number(tsMatch[1]));
+          if (!Number.isNaN(dt.getTime())) {
+            date = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+          }
+        }
+      }
+    }
+  }
+  if (!date) date = fallbackDate;
+
+  let kind: NoteKind | undefined = note.kind;
+  if (!kind) {
+    const hay = `${note.title} ${(note.path ?? []).join(" ")}`.toLowerCase();
+    if (/(biên bản|họp|meeting|trao đổi)/.test(hay)) kind = "meeting";
+    else if (/(nhật ký|daily|hôm nay)/.test(hay)) kind = "daily";
+    else if (/(đồ án|học|bài giảng|cv|thực tập|ôn|sách|tài liệu|nghiên cứu)/.test(hay)) kind = "study";
+    else kind = "personal";
+  }
+
+  return { date, kind };
+}
+
+// Tach URL https://... trong noi dung ghi chu de goi y luu nhanh vao danh sach tai lieu
+export function extractUrlsFromText(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/https?:\/\/[^\s<>"')\]}]+/gi) ?? [];
+  const cleaned = matches
+    .map((u) => u.replace(/[.,;:!?]+$/, ""))
+    .filter((u) => u.length > 10);
+  return Array.from(new Set(cleaned));
+}
+
+// Tao dai so trang rut gon co dau ... (chi render toi da 7 phan tu ngay ca voi 1000+ ghi chu)
+export function buildCompactPages(current: number, total: number): (number | "...")[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const safe = Math.max(1, Math.min(total, current));
+  const pages = new Set<number>([1, total, safe]);
+  if (safe - 1 > 1) pages.add(safe - 1);
+  if (safe + 1 < total) pages.add(safe + 1);
+  if (safe <= 3) {
+    pages.add(2);
+    pages.add(3);
+    pages.add(4);
+  }
+  if (safe >= total - 2) {
+    pages.add(total - 1);
+    pages.add(total - 2);
+    pages.add(total - 3);
+  }
+  const sorted = Array.from(pages).sort((a, b) => a - b);
+  const result: (number | "...")[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) {
+      result.push("...");
+    }
+    result.push(sorted[i]);
+  }
+  return result;
+}
+
+export const MILESTONE_KIND_META: Record<string, { label: string; color: string }> = {
+  deadline: { label: "Hạn chót", color: "#e05a5a" },
+  okr: { label: "Mục tiêu chính", color: "#4f93d2" },
+  learning: { label: "Học tập", color: "#2f9e66" },
+  annual: { label: "Sự kiện năm", color: "#d98a3c" },
+};
+
+// Tinh nhan dem nguoc ngan gon va muc canh bao cho Moc han chot
+export function describeCountdown(
+  targetIso: string,
+  todayIso: string,
+  status?: string,
+  progressPct?: number,
+): { text: string; tone: "done" | "danger" | "warn" | "muted" } {
+  if (status === "completed" || (typeof progressPct === "number" && progressPct >= 100)) {
+    return { text: "Hoàn thành", tone: "done" };
+  }
+  const [ty, tm, td] = todayIso.split("-").map(Number);
+  const [my, mm, md] = targetIso.split("-").map(Number);
+  if (!ty || !tm || !td || !my || !mm || !md) {
+    return { text: targetIso, tone: "muted" };
+  }
+  const diffDays = Math.round(
+    (Date.UTC(my, mm - 1, md) - Date.UTC(ty, tm - 1, td)) / 86_400_000,
+  );
+  if (diffDays < 0) return { text: `Quá hạn ${Math.abs(diffDays)} ngày`, tone: "danger" };
+  if (diffDays === 0) return { text: "Hôm nay", tone: "danger" };
+  if (diffDays <= 3) return { text: `Còn ${diffDays} ngày`, tone: "warn" };
+  return { text: `Còn ${diffDays} ngày`, tone: "muted" };
 }

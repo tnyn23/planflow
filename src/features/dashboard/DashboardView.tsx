@@ -3,6 +3,8 @@ import { useState } from "react";
 
 import { Flag, Star, Widget2 } from "../../components/icons/SolarIcons";
 import { MoodReactionPicker } from "../../components/uiverse/MoodReactionPicker";
+import { MILESTONE_KIND_META } from "../../lib/helpers";
+import { tr } from "../../lib/i18n";
 import { usePlanFlowStore } from "../../store/usePlanFlowStore";
 import { TaskCard } from "../daily/TaskCard";
 
@@ -29,9 +31,28 @@ export function DashboardView() {
     latestReview?.score_0_100 ??
     (activeMins > settings.daily_capacity_minutes ? 64 : 88);
 
-  // Radar 5 mang cuoc song (LF1)
-  const keys = Object.keys(extras.radar);
-  const vals = Object.values(extras.radar);
+  // Radar 5 mang cuoc song (LF1) tinh dong tu du lieu cong viec & thoi quen that trong SQLite
+  const calcCatScore = (catId: string, fallback: number) => {
+    const items = weekTasks.filter((t) => t.category === catId);
+    if (items.length === 0) return fallback;
+    const done = items.filter((t) => t.status === "done").length;
+    return Math.round(45 + (done / items.length) * 55);
+  };
+  const habitScore = (idx: number, fallback: number) => {
+    const h = extras.habits[idx];
+    if (!h || h.days.length === 0) return fallback;
+    const done = h.days.filter(Boolean).length;
+    return Math.round((done / h.days.length) * 100);
+  };
+  const liveRadar: Record<string, number> = {
+    "Học tập": calcCatScore("work", extras.radar["Học tập"] ?? 70),
+    "Sức khỏe": Math.round((calcCatScore("health", 70) + habitScore(1, 70)) / 2),
+    "Thực tập": Math.round((calcCatScore("personal", 70) + habitScore(0, 70)) / 2),
+    "Tài chính": calcCatScore("finance", extras.radar["Tài chính"] ?? 70),
+    "Gia đình": calcCatScore("family", extras.radar["Gia đình"] ?? 70),
+  };
+  const keys = Object.keys(liveRadar);
+  const vals = Object.values(liveRadar);
   const cx = 110;
   const cy = 100;
   const rMax = 72;
@@ -55,7 +76,7 @@ export function DashboardView() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="pf-card p-4">
           <div className="text-xs" style={{ color: "var(--pf-muted)" }}>
-            Điểm AI Hôm nay
+            {tr(settings.language, "dash.aiScore")}
           </div>
           <div className="pf-mono mt-1 text-2xl font-bold" style={{ color: "var(--pf-accent)" }}>
             {score}/100
@@ -63,7 +84,7 @@ export function DashboardView() {
         </div>
         <div className="pf-card p-4">
           <div className="text-xs" style={{ color: "var(--pf-muted)" }}>
-            Công việc hoàn thành
+            {tr(settings.language, "dash.completed")}
           </div>
           <div className="pf-mono mt-1 text-2xl font-bold" style={{ color: "var(--pf-success)" }}>
             {doneCount}/{weekTasks.length}
@@ -71,7 +92,7 @@ export function DashboardView() {
         </div>
         <div className="pf-card p-4">
           <div className="text-xs" style={{ color: "var(--pf-muted)" }}>
-            Tải còn lại hôm nay
+            {tr(settings.language, "dash.remainingLoad")}
           </div>
           <div className="pf-mono mt-1 text-2xl font-bold">
             {activeMins}/{settings.daily_capacity_minutes}m
@@ -79,7 +100,7 @@ export function DashboardView() {
         </div>
         <div className="pf-card p-4">
           <div className="text-xs" style={{ color: "var(--pf-muted)" }}>
-            Mốc đang theo dõi
+            {tr(settings.language, "dash.milestones")}
           </div>
           <div className="pf-mono mt-1 text-2xl font-bold" style={{ color: "var(--pf-p1)" }}>
             {milestones.length} mốc
@@ -162,11 +183,11 @@ export function DashboardView() {
                     >
                       <div className="flex items-center justify-between">
                         <span
-                          className="pf-mono inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold uppercase"
+                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
                           style={{ backgroundColor: "var(--pf-sidebar)", color: m.color_hex }}
                         >
                           <Flag weight="BoldDuotone" size={13} color={m.color_hex} />
-                          {m.kind}
+                          {MILESTONE_KIND_META[m.kind]?.label ?? m.kind}
                         </span>
                         <span className="pf-mono text-xs font-bold" style={{ color: m.color_hex }}>
                           {m.progress_pct}%
@@ -211,14 +232,14 @@ export function DashboardView() {
               </span>
               <button
                 type="button"
-                onClick={() => setActiveTab("milestones")}
+                onClick={() => setActiveTab("calendar")}
                 className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold"
                 style={{
                   backgroundColor: "var(--pf-card)",
                   border: "1px solid var(--pf-border)",
                 }}
               >
-                Xem Thành tựu
+                {tr(settings.language, "dash.viewWins")}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-4">
@@ -258,7 +279,7 @@ export function DashboardView() {
                 {keys.map((k) => (
                   <div key={k} className="flex items-center justify-between text-xs">
                     <span>{k}</span>
-                    <span className="pf-mono font-bold">{extras.radar[k]}%</span>
+                    <span className="pf-mono font-bold">{liveRadar[k]}%</span>
                   </div>
                 ))}
               </div>

@@ -39,6 +39,7 @@ export function DailyView() {
     quickCapture,
     manualUpdateTask,
     rolloverYesterday,
+    setPomoTaskTitle,
     pushToast,
   } = usePlanFlowStore();
 
@@ -283,8 +284,12 @@ export function DailyView() {
       <MessageBoxInput
         value={quickInput}
         onChange={setQuickInput}
-        placeholder="Gõ tự do: 'Đóng tiền điện', 'Họp khách hàng gấp', 'Chạy bộ 30 phút'... AI tự phân loại ngay (Enter)"
-        tooltipText="Chèn câu mẫu"
+        placeholder={
+          settings.language === "en"
+            ? "Quick add: 'Submit thesis chapter 2 ~90m !P1', 'Run 30m'... (Enter)"
+            : "Gõ tự do: 'Viết Chương 2 đồ án !P1 ~90m', 'Đóng tiền trọ', 'Chạy bộ 30 phút'... (Enter)"
+        }
+        tooltipText={settings.language === "en" ? "Insert sample" : "Chèn câu mẫu"}
         onSubmit={(val) => {
           void quickCapture(val);
           setQuickInput("");
@@ -363,16 +368,39 @@ export function DailyView() {
                   {hit ? (
                     <div
                       title={`${hit.title} (${hit.estimate_minutes ?? 30}m)`}
-                      className="flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                      className="flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                       style={{
                         backgroundColor: "var(--pf-accent-soft)",
                         borderLeft: "3px solid var(--pf-accent)",
                       }}
                     >
-                      <span className="min-w-0 flex-1 truncate">{hit.title}</span>
-                      <span className="pf-mono flex-none text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPomoTaskTitle(hit.title);
+                          pushToast(`Đã ghim "${hit.title}" vào Pomodoro`);
+                        }}
+                        className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                      >
+                        {hit.title}
+                      </button>
+                      <span className="pf-mono flex-none text-[10.5px]">
                         {hit.estimate_minutes ?? 30}m
                       </span>
+                      <button
+                        type="button"
+                        aria-label={`Gỡ ${hit.title} khỏi khung giờ ${slot.label}`}
+                        title="Gỡ khỏi trục giờ"
+                        onClick={() =>
+                          void manualUpdateTask(
+                            { id: hit.id, timebox_start_min: null },
+                            `Đã gỡ "${hit.title}" khỏi khung ${slot.label}`,
+                          )
+                        }
+                        className="flex h-4 w-4 flex-none cursor-pointer items-center justify-center rounded text-xs font-bold opacity-60 hover:bg-black/10 hover:opacity-100"
+                      >
+                        ×
+                      </button>
                     </div>
                   ) : (
                     <button

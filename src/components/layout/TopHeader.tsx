@@ -8,6 +8,7 @@ import {
 } from "../icons/SolarIcons";
 
 import { resolveEffectiveTheme, usePlanFlowStore } from "../../store/usePlanFlowStore";
+import { tr } from "../../lib/i18n";
 import { IosSwitch } from "../uiverse/IosSwitch";
 
 export function TopHeader() {
@@ -24,7 +25,7 @@ export function TopHeader() {
 
   return (
     <header
-      className="sticky top-0 z-30 border-b px-5 py-2.5 backdrop-blur-md"
+      className="pf-no-print sticky top-0 z-30 border-b px-5 py-2.5 backdrop-blur-md"
       style={{
         backgroundColor: "var(--pf-surface)",
         borderColor: "var(--pf-border)",
@@ -47,7 +48,7 @@ export function TopHeader() {
           <div>
             <div className="text-[15px] font-bold leading-tight tracking-tight">PlanFlow</div>
             <div className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
-              Sổ tay Công việc & Kế hoạch
+              {tr(settings.language, "app.subtitle")}
             </div>
           </div>
         </div>
@@ -65,7 +66,7 @@ export function TopHeader() {
         >
           <span className="flex items-center gap-2">
             <Magnifer weight="BoldDuotone" size={15} color="#6e675b" />
-            <span>Tìm việc, ghi chú, lệnh nhanh...</span>
+            <span>{tr(settings.language, "header.searchPlaceholder")}</span>
           </span>
           <span
             className="pf-mono rounded px-1.5 py-0.5 text-[10px]"
@@ -91,7 +92,7 @@ export function TopHeader() {
             }}
           >
             <Bolt weight="BoldDuotone" size={15} color="var(--pf-accent)" />
-            <span>Spotlight</span>
+            <span>{tr(settings.language, "header.spotlight")}</span>
           </button>
 
           <span
@@ -131,7 +132,7 @@ export function TopHeader() {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Cài đặt"
+            aria-label={tr(settings.language, "header.settings")}
             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl"
             style={{
               backgroundColor: "var(--pf-card)",

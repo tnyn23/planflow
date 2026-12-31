@@ -3,6 +3,8 @@ import { create } from "zustand";
 
 import {
   AiNoteMode,
+  escapeHtml,
+  NoteKind,
   PaperThemeId,
   playCrispPop,
 } from "../lib/helpers";
@@ -13,7 +15,9 @@ import {
   AiReviewDto,
   AiTokenUsageDto,
   AppSettingsDto,
+  BackupSnapshotInfo,
   CreateLearningExampleRequest,
+  DesktopPrefsDto,
   formatApiError,
   ipc,
   isTauriRuntime,
@@ -24,9 +28,9 @@ import {
   WorkItemDto,
 } from "../lib/ipc";
 
-export type ActiveTab = "dashboard" | "calendar" | "daily" | "weekly" | "notes" | "milestones";
-export type SidebarGroupId = "dashboard" | "plan" | "notes" | "goals";
-export type SettingsTabId = "appearance" | "ai_connect" | "ai_train";
+export type ActiveTab = "dashboard" | "calendar" | "daily" | "weekly" | "notes" | "converter";
+export type SidebarGroupId = "dashboard" | "plan" | "notes" | "converter";
+export type SettingsTabId = "appearance" | "ai_connect" | "ai_train" | "data";
 
 export interface CalendarMarker {
   id: string;
@@ -64,12 +68,15 @@ export interface NoteItem {
   aiDraftHtml?: string;
   aiExtractedTasks?: string[];
   prevBackup?: { html: string; body: string } | null;
+  date?: string;
+  kind?: NoteKind;
 }
 
 export interface ReadingItem {
   title: string;
   url: string;
   status: "Chưa đọc" | "Đang đọc" | "Đã đọc";
+  noteId?: string | null;
 }
 
 export interface HabitItem {
@@ -143,6 +150,8 @@ function defaultExtras(today: string): WorkspaceExtras {
         paper: "lavender",
         title: `Nhật ký hôm nay — ${today.split("-").reverse().join("/")}`,
         path: ["Trang chủ", "Học tập", "Nhật ký", "Hôm nay"],
+        date: today,
+        kind: "daily",
         body: "Sáng nay ưu tiên viết xong Chương 2 đồ án tốt nghiệp trước 11:00 rồi xem lại [[Biên bản họp nhóm Đồ án tốt nghiệp]]. Giữ 3 việc trọng tâm (MIT), nhắc bạn Nam gửi slide demo trước 15:00, chiều chạy bộ 30 phút và rà [[Checklist chuẩn bị CV & Thực tập]].",
         html: '<p><i>"Sáng nay ưu tiên viết xong <b>Chương 2 Đồ án tốt nghiệp</b> trước <b>11:00</b>, sau đó rà lại [[Biên bản họp nhóm Đồ án tốt nghiệp]] trước buổi gặp thầy."</i></p><ul><li>Giữ đúng <b>3 việc trọng tâm (MIT)</b>, không để việc lặt vặt làm phân tâm.</li><li>Nhắc <b>bạn Nam</b> gửi phần slide demo trước <b>15:00</b> để kịp ghép bài.</li><li>Chiều chạy bộ 30 phút cho đỡ mỏi lưng và xem lại [[Checklist chuẩn bị CV & Thực tập]].</li></ul>',
         attachments: [],
@@ -153,6 +162,8 @@ function defaultExtras(today: string): WorkspaceExtras {
         paper: "cream",
         title: "Biên bản họp nhóm Đồ án tốt nghiệp",
         path: ["Trang chủ", "Học tập", "Đồ án", "Biên bản họp"],
+        date: today,
+        kind: "meeting",
         body: "Họp nhóm đồ án (mình, Nam, Linh) cùng thầy Tuấn hướng dẫn: chốt nộp bản thảo Chương 1-3 trước 17:00 ngày 03/01. Mình làm phần phân tích hệ thống và ghép báo cáo, Nam làm slide demo chạy thử, Linh hoàn thiện phần khảo sát người dùng gửi trước tối mai. Hẹn họp lại 09:00 sáng mai để tổng duyệt.",
         html: "<p>Họp nhóm đồ án (<b>mình, Nam, Linh</b>) cùng <b>thầy Tuấn</b> hướng dẫn:</p><ul><li><b>Mốc chốt:</b> Nộp bản thảo Chương 1–3 trước <b>17:00</b> lên hệ thống trường.</li><li><b>Phân công:</b> Mình hoàn thiện Chương 2 &amp; ghép báo cáo; <b>Nam</b> làm slide demo; <b>Linh</b> tổng hợp khảo sát người dùng gửi trước tối mai.</li><li><b>Buổi hẹn tiếp theo:</b> <b>09:00</b> sáng mai họp nhóm tổng duyệt slide.</li></ul>",
         attachments: [],
@@ -163,6 +174,8 @@ function defaultExtras(today: string): WorkspaceExtras {
         paper: "mint",
         title: "Checklist chuẩn bị CV & Thực tập",
         path: ["Trang chủ", "Cá nhân", "Thực tập", "Chuẩn bị"],
+        date: today,
+        kind: "study",
         body: "Rút gọn CV trong 1 trang A4, dọn gọn dự án nổi bật trên GitHub, ôn 10 câu hỏi phỏng vấn cơ bản và giữ chi tiêu sinh viên gọn gàng trong tháng.",
         html: "<ul><li>Rút gọn CV trong <b>1 trang A4</b>, nêu rõ vai trò trong đồ án tốt nghiệp.</li><li>Dọn gọn 2–3 dự án tâm đắc trên GitHub kèm ảnh chụp màn hình và README dễ hiểu.</li><li>Ôn trước câu giới thiệu bản thân (2 phút) và 10 câu hỏi phỏng vấn cơ bản.</li><li>Giữ ngân sách sinh viên gọn gàng, đi ngủ trước <b>23:30</b>.</li></ul>",
         attachments: [],
@@ -170,9 +183,10 @@ function defaultExtras(today: string): WorkspaceExtras {
       },
     ],
     readingList: [
-      { title: "Cách viết Đồ án tốt nghiệp mạch lạc & trình bày thuyết phục", url: "tailieusinhvien.vn", status: "Đang đọc" },
-      { title: "Hướng dẫn viết CV sinh viên năm 4 gọn trong 1 trang A4", url: "careerviet.vn/cv-tips", status: "Đã đọc" },
-      { title: "30 câu hỏi phỏng vấn thực tập sinh phổ biến", url: "interviewguide.dev", status: "Chưa đọc" },
+      { title: "Đề cương & cấu trúc Chương 1–3 Đồ án", url: "tailieusinhvien.vn", status: "Đang đọc", noteId: "n-1" },
+      { title: "Slide báo cáo tiến độ & mẫu biên bản họp nhóm", url: "docs.google.com/presentation", status: "Đang đọc", noteId: "n-2" },
+      { title: "Hướng dẫn viết CV sinh viên năm 4 gọn trong 1 trang A4", url: "careerviet.vn/cv-tips", status: "Đã đọc", noteId: "n-3" },
+      { title: "30 câu hỏi phỏng vấn thực tập sinh phổ biến", url: "interviewguide.dev", status: "Chưa đọc", noteId: "n-3" },
     ],
     habits: [
       { id: "h-1", name: "Tập trung làm đồ án 2h sáng", days: [1,1,1,0,1,1,1,1,1,0,1,1,1,1,0,1,1,1,1,1,0,1,1,1,1,1,1,0,1,1,1,1,1,0,1] },
@@ -302,6 +316,7 @@ interface PlanFlowState {
   milestones: MilestoneDto[];
   latestReview: AiReviewDto | null;
   settings: AppSettingsDto;
+  desktopPrefs: DesktopPrefsDto;
   aiConfig: AiConfigDto;
   aiTokenUsage: AiTokenUsageDto;
   aiLearningExamples: AiLearningExampleDto[];
@@ -311,6 +326,10 @@ interface PlanFlowState {
   aiChatLoading: boolean;
   planningMilestoneId: string | null;
   reclassifyingTaskId: string | null;
+  breakingDownTaskId: string | null;
+  trashTasks: WorkItemDto[];
+  trashMilestones: MilestoneDto[];
+  snapshots: BackupSnapshotInfo[];
   errorBanner: string | null;
   toasts: ToastItem[];
   pomoTaskTitle: string;
@@ -339,17 +358,40 @@ interface PlanFlowState {
 
   bootstrap: () => Promise<void>;
   refreshAll: () => Promise<void>;
+  reloadExtras: () => Promise<void>;
   refreshAiMeta: () => Promise<void>;
   quickCapture: (rawInput: string, quadrant?: string) => Promise<void>;
   manualUpdateTask: (req: ManualUpdateTaskRequest, toastMsg?: string) => Promise<void>;
   unlockTaskField: (id: string, field: string) => Promise<void>;
   reclassifyTask: (id: string) => Promise<void>;
+  breakDownTask: (id: string) => Promise<void>;
   softDeleteTask: (id: string) => Promise<void>;
   rolloverYesterday: () => Promise<void>;
 
+  loadTrashAndSnapshots: () => Promise<void>;
+  restoreTrashTask: (id: string) => Promise<void>;
+  purgeTrashTask: (id: string) => Promise<void>;
+  restoreTrashMilestone: (id: string) => Promise<void>;
+  purgeTrashMilestone: (id: string) => Promise<void>;
+  createSnapshotNow: () => Promise<void>;
+  importBackupJson: (jsonText: string) => Promise<void>;
+  ensureDailyNoteToday: (forceOpen?: boolean) => void;
+
   createMilestone: (title: string, kind: string, targetDate: string, colorHex: string) => Promise<void>;
+  updateMilestone: (req: {
+    id: string;
+    title?: string;
+    kind?: string;
+    target_date?: string;
+    status?: string;
+    color_hex?: string;
+  }) => Promise<void>;
   softDeleteMilestone: (id: string) => Promise<void>;
   runBackPlanner: (milestoneId: string) => Promise<void>;
+
+  loadDesktopPrefs: () => Promise<void>;
+  saveDesktopPrefs: (patch: Partial<DesktopPrefsDto>) => Promise<void>;
+  sendTestNotification: () => Promise<void>;
 
   runAiReview: () => Promise<void>;
   applyAiSuggestion: (suggestionId: string) => Promise<void>;
@@ -407,6 +449,13 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     auto_classify_on_add: true,
     sound_enabled: true,
   },
+  desktopPrefs: {
+    notifications_enabled: true,
+    lead_minutes: 10,
+    minimize_to_tray: true,
+    ctrl_drag_donut: true,
+    active_shortcut: "",
+  },
   aiConfig: {
     provider: "offline",
     model: "gemini-3.5-flash-lite",
@@ -434,6 +483,10 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   aiChatLoading: false,
   planningMilestoneId: null,
   reclassifyingTaskId: null,
+  breakingDownTaskId: null,
+  trashTasks: [],
+  trashMilestones: [],
+  snapshots: [],
   errorBanner: null,
   toasts: [],
   pomoTaskTitle: "Deep Work",
@@ -500,7 +553,16 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
         applyAccentColor(settings.accent_hex || "#c96442");
         set({ settings });
         // Toan bo du lieu khoi tao da duoc Rust nap 1 lan trong SQLite (src-tauri/src/seed.rs), chi doc truc tiep tu DB
-        await Promise.all([get().refreshAll(), get().refreshAiMeta()]);
+        await Promise.all([
+          get().refreshAll(),
+          get().refreshAiMeta(),
+          get().loadTrashAndSnapshots(),
+          get().loadDesktopPrefs(),
+        ]);
+        // Tu sinh nhat ky hom nay sau 08:00 neu chua co (RT3)
+        if (new Date().getHours() >= 8) {
+          get().ensureDailyNoteToday(false);
+        }
       } else {
         // Fallback xem thu tren trinh duyet Vite khong co Tauri
         const seeded = loadBrowserFallback(today);
@@ -539,6 +601,15 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
       set({ dayTasks, weekTasks, yesterdayUnfinished, milestones, latestReview });
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  reloadExtras: async () => {
+    try {
+      const extras = await loadWorkspaceExtras(get().selectedDate);
+      set({ extras });
+    } catch {
+      // Bo qua loi nen khi dong bo lai ghi chu
     }
   },
 
@@ -859,12 +930,42 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
   },
 
+  updateMilestone: async (req) => {
+    if (!isTauriRuntime()) {
+      const next = get().milestones.map((m) =>
+        m.id !== req.id
+          ? m
+          : {
+              ...m,
+              ...(req.title !== undefined ? { title: req.title } : {}),
+              ...(req.kind !== undefined ? { kind: req.kind as MilestoneDto["kind"] } : {}),
+              ...(req.target_date !== undefined ? { target_date: req.target_date } : {}),
+              ...(req.status !== undefined ? { status: req.status as MilestoneDto["status"] } : {}),
+              ...(req.color_hex !== undefined ? { color_hex: req.color_hex } : {}),
+              updated_at_utc: Date.now(),
+            },
+      );
+      set({ milestones: next });
+      saveBrowserFallback(get().weekTasks, next);
+      get().pushToast("Đã cập nhật mốc hạn chót");
+      return;
+    }
+    try {
+      await ipc.milestonesUpdate(req);
+      await get().refreshAll();
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast("Đã cập nhật mốc hạn chót");
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
   softDeleteMilestone: async (id) => {
     if (!isTauriRuntime()) {
       const prev = get().milestones;
       set({ milestones: prev.filter((m) => m.id !== id) });
       saveBrowserFallback(get().weekTasks, get().milestones);
-      get().pushToast("Đã xóa mốc quan trọng", {
+      get().pushToast("Đã xóa mốc hạn chót", {
         onUndo: () => {
           set({ milestones: prev });
           saveBrowserFallback(get().weekTasks, prev);
@@ -875,7 +976,52 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     try {
       await ipc.milestonesSoftDelete(id);
       await get().refreshAll();
-      get().pushToast("Đã xóa mốc quan trọng");
+      get().pushToast("Đã chuyển mốc vào Thùng rác 30 ngày", {
+        onUndo: async () => {
+          await ipc.trashRestoreMilestone(id);
+          await get().refreshAll();
+        },
+      });
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  loadDesktopPrefs: async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const prefs = await ipc.desktopGetPrefs();
+      set({ desktopPrefs: prefs });
+    } catch {
+      // Khong chan khoi dong neu chua doc duoc tuy chon desktop
+    }
+  },
+
+  saveDesktopPrefs: async (patch) => {
+    const next: DesktopPrefsDto = { ...get().desktopPrefs, ...patch };
+    set({ desktopPrefs: next });
+    if (!isTauriRuntime()) {
+      get().pushToast("Đã lưu tùy chọn Desktop (xem thử)");
+      return;
+    }
+    try {
+      const saved = await ipc.desktopSavePrefs(next);
+      set({ desktopPrefs: saved });
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast("Đã lưu tùy chọn Khay hệ thống & Thông báo");
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  sendTestNotification: async () => {
+    if (!isTauriRuntime()) {
+      get().pushToast("Mở bản Desktop PlanFlow để thử thông báo Windows thật");
+      return;
+    }
+    try {
+      await ipc.desktopSendTestNotification();
+      get().pushToast("Đã gửi thông báo thử nghiệm lên Windows");
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
     }
@@ -1148,7 +1294,213 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
       set({ errorBanner: formatApiError(err) });
     }
   },
+
+  breakDownTask: async (id) => {
+    if (!isTauriRuntime()) {
+      const parent = get().weekTasks.find((t) => t.id === id);
+      if (!parent) return;
+      const est = Math.max(15, Math.round((parent.estimate_minutes ?? 60) / 3));
+      const now = Date.now();
+      const subs: WorkItemDto[] = ["Chuẩn bị", "Thực hiện phần lõi", "Rà soát & hoàn thiện"].map(
+        (step, idx) => ({
+          ...parent,
+          id: `sub-${now}-${idx}`,
+          title: `${step}: ${parent.title}`,
+          is_mit: false,
+          status: "todo",
+          estimate_minutes: est,
+          locked_fields: [],
+          manual_override_mask: 0,
+        }),
+      );
+      set((s) => ({ weekTasks: [...s.weekTasks, ...subs] }));
+      await get().refreshAll();
+      get().pushToast("Đã tách 3 bước nhỏ (xem thử offline)");
+      return;
+    }
+    set({ breakingDownTaskId: id, errorBanner: null });
+    try {
+      const res = await ipc.aiBreakDownTask(id);
+      await Promise.all([get().refreshAll(), get().refreshAiMeta()]);
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast(
+        `AI (${res.provider_used}) đã tách ${res.created_tasks.length} bước nhỏ`,
+      );
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    } finally {
+      set({ breakingDownTaskId: null });
+    }
+  },
+
+  loadTrashAndSnapshots: async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const [trash, snapshots] = await Promise.all([
+        ipc.trashList(),
+        ipc.backupListSnapshots(),
+      ]);
+      set({
+        trashTasks: trash.tasks,
+        trashMilestones: trash.milestones,
+        snapshots,
+      });
+    } catch {
+      // Khong chan khoi dong neu doc backup/trash loi
+    }
+  },
+
+  restoreTrashTask: async (id) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.trashRestoreTask(id);
+      await Promise.all([get().refreshAll(), get().loadTrashAndSnapshots()]);
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast("Đã khôi phục công việc từ thùng rác");
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  purgeTrashTask: async (id) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.trashPurgeTask(id);
+      await get().loadTrashAndSnapshots();
+      get().pushToast("Đã xóa vĩnh viễn công việc");
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  restoreTrashMilestone: async (id) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.trashRestoreMilestone(id);
+      await Promise.all([get().refreshAll(), get().loadTrashAndSnapshots()]);
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast("Đã khôi phục mốc quan trọng");
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  purgeTrashMilestone: async (id) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await ipc.trashPurgeMilestone(id);
+      await get().loadTrashAndSnapshots();
+      get().pushToast("Đã xóa vĩnh viễn mốc quan trọng");
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  createSnapshotNow: async () => {
+    if (!isTauriRuntime()) {
+      get().pushToast("Snapshot SQLite khả dụng khi chạy ứng dụng Desktop");
+      return;
+    }
+    try {
+      const snap = await ipc.backupCreateSnapshotNow();
+      await get().loadTrashAndSnapshots();
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast(`Đã tạo snapshot ${snap.file_name}`);
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  importBackupJson: async (jsonText) => {
+    if (!isTauriRuntime()) {
+      get().pushToast("Khôi phục JSON vào SQLite khả dụng trên ứng dụng Desktop");
+      return;
+    }
+    try {
+      const res = await ipc.backupImportJson(jsonText);
+      const rawExtras = await loadWorkspaceExtras(get().selectedDate);
+      const safeExtras = normalizeExtras(rawExtras);
+      set({
+        extras: safeExtras,
+        activeNoteId: safeExtras.notes[0].id,
+        errorBanner: null,
+      });
+      await Promise.all([get().refreshAll(), get().loadTrashAndSnapshots()]);
+      playCrispPop(get().settings.sound_enabled);
+      get().pushToast(
+        `Đã khôi phục ${res.tasks_imported} việc, ${res.milestones_imported} mốc (giữ nguyên API Key)`,
+      );
+    } catch (err) {
+      set({ errorBanner: formatApiError(err) });
+    }
+  },
+
+  ensureDailyNoteToday: (forceOpen = false) => {
+    const today = formatLocalIsoDate(new Date());
+    const todayVi = today.split("-").reverse().join("/");
+    const title = `Nhật ký hôm nay — ${todayVi}`;
+    const existing = get().extras.notes.find((n) => n.title.includes(todayVi));
+    if (existing) {
+      if (forceOpen) {
+        set({ activeNoteId: existing.id, activeTab: "notes" });
+      }
+      return;
+    }
+    const id = `n-daily-${today}`;
+    const upcoming = get().milestones.slice(0, 3);
+    const msSummary = upcoming.length
+      ? upcoming
+          .map((m) => `<li><b>${escapeHtml(m.title)}</b> (đích ${escapeHtml(m.target_date)})</li>`)
+          .join("")
+      : "<li>Chưa có mốc sắp tới.</li>";
+    const unfinished = get().yesterdayUnfinished;
+    const html = `<h4>1. Trọng tâm hôm nay (${todayVi})</h4><ul><li>Chọn tối đa 3 việc quan trọng nhất (MIT).</li><li>Việc tồn từ hôm qua: <b>${unfinished}</b> việc.</li></ul><h4>2. Mốc đang theo dõi</h4><ul>${msSummary}</ul><h4>3. Ghi chép tự do</h4><p>...</p>`;
+    const body = `Nhật ký ${todayVi}. Việc tồn hôm qua: ${unfinished}. Mốc sắp tới: ${upcoming.map((m) => m.title).join(", ")}.`;
+    get().mutateExtras(
+      (prev) => ({
+        ...prev,
+        notes: [
+          {
+            id,
+            paper: "lavender",
+            title,
+            path: ["Trang chủ", "Học tập", "Nhật ký", todayVi],
+            date: today,
+            kind: "daily",
+            body,
+            html,
+            attachments: [],
+            recordings: [],
+          },
+          ...prev.notes,
+        ],
+      }),
+      forceOpen ? `Đã tạo ${title}` : undefined,
+      forceOpen,
+    );
+    if (forceOpen) {
+      set({ activeNoteId: id, activeTab: "notes" });
+    }
+  },
 }));
+
+function normalizeExtras(raw: Partial<WorkspaceExtras> | WorkspaceExtras): WorkspaceExtras {
+  const base = emptyExtras();
+  const notes = Array.isArray(raw.notes) && raw.notes.length > 0 ? raw.notes : base.notes;
+  return {
+    calMarkers: Array.isArray(raw.calMarkers) ? raw.calMarkers : base.calMarkers,
+    notes,
+    readingList: Array.isArray(raw.readingList) ? raw.readingList : base.readingList,
+    habits: Array.isArray(raw.habits) ? raw.habits : base.habits,
+    wins: Array.isArray(raw.wins) ? raw.wins : base.wins,
+    mood: typeof raw.mood === "string" ? raw.mood : base.mood,
+    energy: typeof raw.energy === "number" ? raw.energy : base.energy,
+    xp: typeof raw.xp === "number" ? raw.xp : base.xp,
+    tokensUsed: typeof raw.tokensUsed === "number" ? raw.tokensUsed : base.tokensUsed,
+    radar: raw.radar && typeof raw.radar === "object" ? raw.radar : base.radar,
+    aiChat: Array.isArray(raw.aiChat) ? raw.aiChat : base.aiChat,
+  };
+}
 
 function loadBrowserFallback(today: string): { tasks: WorkItemDto[]; milestones: MilestoneDto[] } {
   try {

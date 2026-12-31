@@ -5,6 +5,7 @@ import { usePlanFlowStore } from "../../store/usePlanFlowStore";
 import { LockKeyhole, MagicStick3 } from "../../components/icons/SolarIcons";
 import { AiSpinner, AiThinkingText } from "../../components/ui/AiLoadingBar";
 import { MessageBoxInput } from "../../components/uiverse/MessageBoxInput";
+import { markdownToSafeHtml } from "../../lib/helpers";
 
 export function AiBottomDock() {
   const {
@@ -59,7 +60,7 @@ export function AiBottomDock() {
       : `${aiConfig.provider === "gemini" ? "Gemini" : aiConfig.provider === "ollama" ? "Ollama" : "OpenAI"} · ${aiConfig.model}`;
 
   return (
-    <div className="pf-ai-dock-wrap" ref={wrapRef}>
+    <div className="pf-ai-dock-wrap pf-no-print" ref={wrapRef}>
       {aiDockOpen && (
         <section
           aria-label="Trợ lý AI PlanFlow"
@@ -140,15 +141,18 @@ export function AiBottomDock() {
 
           <div className="flex max-h-[340px] flex-col gap-2.5 overflow-y-auto p-3.5">
             <div
-              className="rounded-xl p-2.5 text-xs leading-relaxed"
+              className="pf-note-richtext rounded-xl p-2.5 text-xs leading-relaxed"
               style={{
                 backgroundColor: "var(--pf-bg)",
                 border: "1px solid var(--pf-border)",
               }}
-            >
-              {latestReview?.summary_md ??
-                `Tải hôm nay hiện ở mức ${totalMins}/${cap}m. Bấm "Đánh giá lại" để Rust Heuristic chấm điểm chi tiết và kiểm tra rủi ro Mốc.`}
-            </div>
+              dangerouslySetInnerHTML={{
+                __html: markdownToSafeHtml(
+                  latestReview?.summary_md ??
+                    `Tải hôm nay hiện ở mức **${totalMins}/${cap}m**. Bấm **Đánh giá lại** để Rust Heuristic chấm điểm chi tiết và kiểm tra rủi ro Mốc.`,
+                ),
+              }}
+            />
 
             {suggestions.length > 0 && (
               <div className="flex flex-col gap-2">
@@ -217,7 +221,14 @@ export function AiBottomDock() {
                   <div className="mb-0.5 text-[10px] font-bold" style={{ color: "var(--pf-muted)" }}>
                     {m.role === "user" ? "Bạn" : "Trợ lý AI"}
                   </div>
-                  {m.text}
+                  {m.role === "ai" ? (
+                    <div
+                      className="pf-note-richtext"
+                      dangerouslySetInnerHTML={{ __html: markdownToSafeHtml(m.text) }}
+                    />
+                  ) : (
+                    <div className="whitespace-pre-wrap">{m.text}</div>
+                  )}
                 </div>
               ))}
               {(loadingAi || aiChatLoading || lastDockThought !== null) && (

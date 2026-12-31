@@ -192,6 +192,8 @@ export const ipc = {
     }),
   aiPlanMilestone: (milestoneId: string) =>
     invoke<AiMilestonePlanDto>("ai_plan_milestone", { milestoneId }),
+  aiBreakDownTask: (id: string) =>
+    invoke<AiTaskBreakdownDto>("ai_break_down_task", { id }),
   aiReclassifyTask: (id: string) =>
     invoke<AiReclassifyResultDto>("ai_reclassify_task", { id }),
   aiGetTokenUsage: () => invoke<AiTokenUsageDto>("ai_get_token_usage"),
@@ -199,7 +201,55 @@ export const ipc = {
   aiAddLearningExample: (request: CreateLearningExampleRequest) =>
     invoke<AiLearningExampleDto>("ai_add_learning_example", { request }),
   aiDeleteLearningExample: (id: string) => invoke<void>("ai_delete_learning_example", { id }),
+  trashList: () => invoke<TrashListDto>("trash_list"),
+  trashRestoreTask: (id: string) => invoke<WorkItemDto>("trash_restore_task", { id }),
+  trashPurgeTask: (id: string) => invoke<void>("trash_purge_task", { id }),
+  trashRestoreMilestone: (id: string) => invoke<MilestoneDto>("trash_restore_milestone", { id }),
+  trashPurgeMilestone: (id: string) => invoke<void>("trash_purge_milestone", { id }),
+  backupListSnapshots: () => invoke<BackupSnapshotInfo[]>("backup_list_snapshots"),
+  backupCreateSnapshotNow: () => invoke<BackupSnapshotInfo>("backup_create_snapshot_now"),
+  backupImportJson: (payloadJson: string) =>
+    invoke<ImportBackupResult>("backup_import_json", { payloadJson }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+  desktopGetPrefs: () => invoke<DesktopPrefsDto>("desktop_get_prefs"),
+  desktopSavePrefs: (prefs: DesktopPrefsDto) =>
+    invoke<DesktopPrefsDto>("desktop_save_prefs", { prefs }),
+  desktopSendTestNotification: () => invoke<void>("desktop_send_test_notification"),
+  quickCaptureHide: () => invoke<void>("quick_capture_hide"),
+  quickCaptureNotifySaved: () => invoke<void>("quick_capture_notify_saved"),
+  converterGetEngines: () => invoke<ConverterEnginesDto>("converter_get_engines"),
+  converterConvertFile: (request: ConvertFileRequest) =>
+    invoke<ConvertFileResultDto>("converter_convert_file", { request }),
+  converterExtractDocument: (fileName: string, base64Data: string) =>
+    invoke<ExtractedDocumentDto>("converter_extract_document", { fileName, base64Data }),
+  converterExportNoteDocx: (title: string, plainText: string) =>
+    invoke<ConvertFileResultDto>("converter_export_note_docx", { title, plainText }),
+  converterExportTasksXlsx: (title: string, rows: string[][]) =>
+    invoke<ConvertFileResultDto>("converter_export_tasks_xlsx", { title, rows }),
+  converterFetchUrlImage: (url: string) =>
+    invoke<FetchedImageDto>("converter_fetch_url_image", { url }),
+  converterOpenInExplorer: (path: string) =>
+    invoke<void>("converter_open_in_explorer", { path }),
+  donutHide: () => invoke<void>("donut_hide"),
+  donutSetBusy: (busy: boolean) => invoke<void>("donut_set_busy", { busy }),
 };
+
+// Mo lien ket ngoai bang trinh duyet mac dinh tren Windows khi chay Tauri WebView2
+export async function openUrlExternally(rawUrl: string): Promise<void> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error("Lien ket rong.");
+  }
+  const normalized = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  if (!/^https?:\/\//i.test(normalized)) {
+    throw new Error("Chi ho tro mo lien ket http:// hoac https://.");
+  }
+  if (isTauriRuntime()) {
+    await ipc.openExternalUrl(normalized);
+    return;
+  }
+  window.open(normalized, "_blank", "noopener,noreferrer");
+}
 
 export interface AiConfigDto {
   provider: "offline" | "gemini" | "openai_compatible" | "ollama";
@@ -269,6 +319,79 @@ export interface AiReclassifyResultDto {
   task: WorkItemDto;
   provider_used: string;
   used_fallback: boolean;
+}
+
+export interface AiTaskBreakdownDto {
+  parent_task_id: string;
+  created_tasks: WorkItemDto[];
+  provider_used: string;
+  used_fallback: boolean;
+}
+
+export interface TrashListDto {
+  tasks: WorkItemDto[];
+  milestones: MilestoneDto[];
+}
+
+export interface BackupSnapshotInfo {
+  file_name: string;
+  size_bytes: number;
+  created_date: string;
+}
+
+export interface DesktopPrefsDto {
+  notifications_enabled: boolean;
+  lead_minutes: number;
+  minimize_to_tray: boolean;
+  ctrl_drag_donut: boolean;
+  active_shortcut: string;
+}
+
+export interface ConverterEnginesDto {
+  ms_word: boolean;
+  ms_excel: boolean;
+  ms_powerpoint: boolean;
+  libreoffice: boolean;
+  ffmpeg: boolean;
+  rust_native: boolean;
+  output_dir: string;
+}
+
+export interface ExtractedDocumentDto {
+  file_name: string;
+  format: string;
+  plain_text: string;
+  char_count: number;
+  truncated: boolean;
+}
+
+export interface FetchedImageDto {
+  file_name: string;
+  ext: string;
+  size_bytes: number;
+  base64_data: string;
+}
+
+export interface ConvertFileRequest {
+  source_path?: string | null;
+  file_name?: string | null;
+  base64_data?: string | null;
+  target_format: string;
+}
+
+export interface ConvertFileResultDto {
+  output_path: string;
+  output_name: string;
+  size_bytes: number;
+  engine_used: string;
+  duration_ms: number;
+}
+
+export interface ImportBackupResult {
+  settings_restored: boolean;
+  milestones_imported: number;
+  tasks_imported: number;
+  extras_restored: boolean;
 }
 
 export interface AiTokenUsageDto {

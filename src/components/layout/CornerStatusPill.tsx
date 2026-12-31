@@ -1,5 +1,6 @@
 // Vien thuoc trang thai goc trai duoi (SB2 Corner Pill): hien trang thai SQLite + nguon AI dang ket noi
 import { isTauriRuntime } from "../../lib/ipc";
+import { tr } from "../../lib/i18n";
 import { usePlanFlowStore } from "../../store/usePlanFlowStore";
 
 export function CornerStatusPill() {
@@ -29,7 +30,7 @@ export function CornerStatusPill() {
       type="button"
       onClick={() => openSettingsAt("ai_connect")}
       title="Bấm để mở Cài đặt Kết nối AI"
-      className="fixed bottom-3 left-4 z-20 flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-md backdrop-blur-md transition-transform hover:-translate-y-0.5"
+      className="pf-no-print fixed bottom-3 left-4 z-20 flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium shadow-md backdrop-blur-md transition-transform hover:-translate-y-0.5"
       style={{
         backgroundColor: "var(--pf-card)",
         border: "1px solid var(--pf-border)",
@@ -55,7 +56,9 @@ export function CornerStatusPill() {
         style={{ color: aiOnline ? "var(--pf-success)" : "var(--pf-muted)" }}
         className="font-semibold"
       >
-        {aiOnline ? `${aiLabel} · Đã kết nối` : "AI Offline"}
+        {aiOnline
+          ? `${aiLabel} · ${tr(settings.language, "status.connected")}`
+          : `AI ${tr(settings.language, "status.offline")}`}
       </span>
       <span>•</span>
       <span>{dbLabel}</span>

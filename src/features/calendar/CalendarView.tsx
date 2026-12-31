@@ -1,22 +1,39 @@
 // Man hinh Lich & Am lich kieu iPhone (L1 + AL1 + V2 + Y2): 42 o minmax chong tran, + Them danh dau & Doi ngay truc tiep
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Calendar, Flag, TrashBinTrash } from "../../components/icons/SolarIcons";
-import { approxLunarLabel, downloadTextFile, isoFromYmd } from "../../lib/helpers";
+import { Calendar, Flag, MagicStick3, TrashBinTrash } from "../../components/icons/SolarIcons";
+import { AiSpinner } from "../../components/ui/AiLoadingBar";
+import {
+  approxLunarLabel,
+  describeCountdown,
+  downloadTextFile,
+  isoFromYmd,
+  MILESTONE_KIND_META,
+} from "../../lib/helpers";
+import { tr } from "../../lib/i18n";
+import { buildIcsCalendar, parseIcsEvents } from "../../lib/ics";
 import { formatLocalIsoDate, usePlanFlowStore } from "../../store/usePlanFlowStore";
 import { TaskCard } from "../daily/TaskCard";
 
 export function CalendarView() {
   const {
+    settings,
     selectedDate,
     weekTasks,
     milestones,
     extras,
+    planningMilestoneId,
     setSelectedDate,
     manualUpdateTask,
+    createMilestone,
+    updateMilestone,
+    softDeleteMilestone,
+    runBackPlanner,
     mutateExtras,
     pushToast,
   } = usePlanFlowStore();
+
+  const icsInputRef = useRef<HTMLInputElement | null>(null);
 
   const initParts = selectedDate.split("-").map(Number);
   const [calYear, setCalYear] = useState(initParts[0] || new Date().getFullYear());
@@ -31,6 +48,25 @@ export function CalendarView() {
   const [mkCat, setMkCat] = useState("Lịch hẹn");
   const [mkColor, setMkColor] = useState("#c96442");
   const [mkNote, setMkNote] = useState("");
+
+  // Form gon quan ly Moc han chot ngay tren Lich (thay the trang Muc tieu rieng)
+  const [msAddOpen, setMsAddOpen] = useState(false);
+  const [msTitle, setMsTitle] = useState("");
+  const [msKind, setMsKind] = useState("deadline");
+  const [msDate, setMsDate] = useState(selectedDate);
+  const [msColor, setMsColor] = useState("#c96442");
+  const [editingMsId, setEditingMsId] = useState<string | null>(null);
+  const [editMsTitle, setEditMsTitle] = useState("");
+  const [editMsDate, setEditMsDate] = useState("");
+  const [editMsColor, setEditMsColor] = useState("#c96442");
+
+  const handleCreateMilestone = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msTitle.trim()) return;
+    void createMilestone(msTitle.trim(), msKind, msDate || selectedDate, msColor);
+    setMsTitle("");
+    setMsAddOpen(false);
+  };
 
   const todayIso = formatLocalIsoDate(new Date());
 
@@ -80,28 +116,49 @@ export function CalendarView() {
   };
 
   const exportIcs = () => {
-    const lines = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "PRODID:-//PlanFlow//Desktop//VI",
-      ...milestones.flatMap((m) => [
-        "BEGIN:VEVENT",
-        `UID:${m.id}@planflow`,
-        `DTSTART;VALUE=DATE:${m.target_date.replace(/-/g, "")}`,
-        `SUMMARY:${m.title}`,
-        "END:VEVENT",
-      ]),
-      ...extras.calMarkers.flatMap((mk) => [
-        "BEGIN:VEVENT",
-        `UID:${mk.id}@planflow`,
-        `DTSTART;VALUE=DATE:${mk.date.replace(/-/g, "")}`,
-        `SUMMARY:${mk.title}${mk.time ? ` (${mk.time})` : ""}`,
-        "END:VEVENT",
-      ]),
-      "END:VCALENDAR",
-    ].join("\r\n");
-    downloadTextFile("planflow-calendar.ics", lines, "text/calendar");
+    const content = buildIcsCalendar(milestones, extras.calMarkers);
+    downloadTextFile("planflow-calendar.ics", content, "text/calendar");
     pushToast("Đã xuất file lịch planflow-calendar.ics");
+  };
+
+  const handleImportIcs = (files: FileList | null) => {
+    const f = files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      const events = parseIcsEvents(raw);
+      if (events.length === 0) {
+        pushToast("Không tìm thấy sự kiện VEVENT hợp lệ trong tệp .ics");
+        return;
+      }
+      const existingKeys = new Set(extras.calMarkers.map((m) => `${m.date}|${m.title.toLowerCase()}`));
+      const fresh = events
+        .filter((ev) => !existingKeys.has(`${ev.date}|${ev.title.toLowerCase()}`))
+        .map((ev, idx) => ({
+          id: `mk-ics-${Date.now()}-${idx}`,
+          date: ev.date,
+          time: ev.time,
+          title: ev.title,
+          category: "Lịch hẹn",
+          color: "#4f93d2",
+          note: ev.note,
+        }));
+      if (fresh.length === 0) {
+        pushToast("Tất cả sự kiện trong tệp .ics đã có trên lịch");
+        return;
+      }
+      mutateExtras(
+        (prev) => ({
+          ...prev,
+          calMarkers: [...fresh, ...prev.calMarkers],
+        }),
+        `Đã nhập ${fresh.length} sự kiện từ "${f.name}"`,
+        true,
+      );
+      selectDate(fresh[0].date);
+    };
+    reader.readAsText(f, "utf-8");
   };
 
   const firstDowMon = (new Date(calYear, calMonth, 1).getDay() + 6) % 7;
@@ -187,7 +244,7 @@ export function CalendarView() {
                 : { backgroundColor: "var(--pf-sidebar)" }
             }
           >
-            Lịch Tháng
+            {tr(settings.language, "calendar.monthView")}
           </button>
           <button
             type="button"
@@ -199,7 +256,25 @@ export function CalendarView() {
                 : { backgroundColor: "var(--pf-sidebar)" }
             }
           >
-            Dòng thời gian
+            {tr(settings.language, "calendar.timelineView")}
+          </button>
+          <input
+            ref={icsInputRef}
+            type="file"
+            accept=".ics,text/calendar"
+            className="hidden"
+            onChange={(e) => {
+              handleImportIcs(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => icsInputRef.current?.click()}
+            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold"
+            style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
+          >
+            {tr(settings.language, "calendar.importIcs")}
           </button>
           <button
             type="button"
@@ -207,7 +282,7 @@ export function CalendarView() {
             className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold"
             style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
           >
-            Xuất .ics
+            {tr(settings.language, "calendar.exportIcs")}
           </button>
         </div>
       </div>
@@ -550,34 +625,299 @@ export function CalendarView() {
           <div className="flex items-center justify-between text-sm font-bold">
             <span>Dòng thời gian Các Mốc Sắp Tới</span>
             <span className="pf-mono text-xs" style={{ color: "var(--pf-muted)" }}>
-              Timeline 2 Tuần
+              Cửa sổ 21 ngày (từ -3 đến +18 ngày)
             </span>
           </div>
-          {milestones.map((m, idx) => (
-            <div key={m.id} className="grid grid-cols-1 items-center gap-2 sm:grid-cols-12">
-              <div className="flex items-center gap-1.5 text-xs font-bold sm:col-span-4">
-                <Flag weight="BoldDuotone" size={14} color={m.color_hex} />
-                <span className="truncate">{m.title}</span>
-              </div>
-              <div
-                className="relative h-7 overflow-hidden rounded-lg sm:col-span-8"
-                style={{ backgroundColor: "var(--pf-sidebar)" }}
-              >
+          {milestones.map((m) => {
+            const [ty, tm, td] = todayIso.split("-").map(Number);
+            const [my, mm, md] = m.target_date.split("-").map(Number);
+            const diffDays = Math.round(
+              (Date.UTC(my, (mm || 1) - 1, md || 1) - Date.UTC(ty, (tm || 1) - 1, td || 1)) /
+                86_400_000,
+            );
+            const clampedStart = 3; // vi tri cot hom nay trong cua so 21 ngay
+            const endPos = Math.max(1, Math.min(21, clampedStart + diffDays));
+            const leftPct = (Math.min(clampedStart, endPos) / 21) * 100;
+            const widthPct = Math.max(16, (Math.abs(endPos - clampedStart) / 21) * 100);
+            const statusLabel =
+              diffDays < 0
+                ? `Quá hạn ${Math.abs(diffDays)} ngày`
+                : diffDays === 0
+                  ? "Hôm nay"
+                  : `Còn ${diffDays} ngày`;
+            return (
+              <div key={m.id} className="grid grid-cols-1 items-center gap-2 sm:grid-cols-12">
+                <div className="flex items-center gap-1.5 text-xs font-bold sm:col-span-4">
+                  <Flag weight="BoldDuotone" size={14} color={m.color_hex} />
+                  <span className="truncate">{m.title}</span>
+                </div>
                 <div
-                  className="pf-mono absolute top-1 bottom-1 flex items-center rounded-md px-2.5 text-[11px] font-bold text-white"
-                  style={{
-                    left: `${idx * 10}%`,
-                    width: `${Math.max(28, 60 - idx * 8)}%`,
-                    backgroundColor: m.color_hex,
-                  }}
+                  className="relative h-8 overflow-hidden rounded-lg sm:col-span-8"
+                  style={{ backgroundColor: "var(--pf-sidebar)" }}
                 >
-                  {m.target_date} • {m.progress_pct}%
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-0 bottom-0 w-[2px]"
+                    style={{ left: `${(clampedStart / 21) * 100}%`, backgroundColor: "var(--pf-accent)" }}
+                    title="Hôm nay"
+                  />
+                  <div
+                    className="pf-mono absolute top-1 bottom-1 flex items-center gap-1.5 overflow-hidden rounded-md px-2.5 text-[11px] font-bold text-white"
+                    style={{
+                      left: `${Math.min(leftPct, 100 - widthPct)}%`,
+                      width: `${widthPct}%`,
+                      backgroundColor: m.color_hex,
+                    }}
+                  >
+                    <span className="truncate">{m.target_date} • {statusLabel} • {m.progress_pct}%</span>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
+
+      {/* Khoi quan ly Moc han chot gon ngay tren Lich (thay the trang Muc tieu rieng) */}
+      <div className="pf-card flex flex-col gap-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2 text-sm font-bold">
+            <Flag weight="BoldDuotone" size={17} color="#e05a5a" />
+            Mốc hạn chót ({milestones.length})
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setMsDate(selectedDate);
+              setMsAddOpen((v) => !v);
+            }}
+            className="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold"
+            style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
+          >
+            {msAddOpen ? "Đóng" : "+ Thêm mốc"}
+          </button>
+        </div>
+
+        {msAddOpen && (
+          <form onSubmit={handleCreateMilestone} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+            <input
+              required
+              value={msTitle}
+              onChange={(e) => setMsTitle(e.target.value)}
+              placeholder="Tên mốc hạn chót (VD: Nộp báo cáo đồ án)..."
+              className="rounded-xl px-3 py-2 text-xs outline-none sm:col-span-5"
+              style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+            />
+            <select
+              value={msKind}
+              onChange={(e) => setMsKind(e.target.value)}
+              className="rounded-xl px-2.5 py-2 text-xs sm:col-span-2"
+              style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+            >
+              {Object.entries(MILESTONE_KIND_META).map(([k, meta]) => (
+                <option key={k} value={k}>
+                  {meta.label}
+                </option>
+              ))}
+            </select>
+            <input
+              type="date"
+              value={msDate}
+              onChange={(e) => setMsDate(e.target.value)}
+              className="pf-mono rounded-xl px-2 py-2 text-xs sm:col-span-2"
+              style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+            />
+            <div className="flex items-center gap-1.5 sm:col-span-1">
+              {["#c96442", "#4f93d2", "#2f9e66", "#d98a3c"].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setMsColor(hex)}
+                  aria-label={`Chọn màu ${hex}`}
+                  className="h-5 w-5 cursor-pointer rounded-full border-2"
+                  style={{
+                    backgroundColor: hex,
+                    borderColor: msColor === hex ? "var(--pf-text)" : "transparent",
+                  }}
+                />
+              ))}
+            </div>
+            <button
+              type="submit"
+              className="cursor-pointer rounded-xl px-3 py-2 text-xs font-bold sm:col-span-2"
+              style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
+            >
+              Lưu mốc
+            </button>
+          </form>
+        )}
+
+        {milestones.length === 0 ? (
+          <div className="text-xs" style={{ color: "var(--pf-muted)" }}>
+            Chưa có mốc hạn chót nào. Bấm <b>+ Thêm mốc</b> để theo dõi ngày nộp hoặc sự kiện quan trọng.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {milestones.map((m) => {
+              const cd = describeCountdown(m.target_date, todayIso, m.status, m.progress_pct);
+              const kindLabel = MILESTONE_KIND_META[m.kind]?.label ?? m.kind;
+              const isEditing = editingMsId === m.id;
+              return (
+                <div
+                  key={m.id}
+                  className="flex flex-col gap-2 rounded-xl p-3"
+                  style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
+                >
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void updateMilestone({
+                          id: m.id,
+                          title: editMsTitle.trim() || m.title,
+                          target_date: editMsDate || m.target_date,
+                          color_hex: editMsColor,
+                        });
+                        setEditingMsId(null);
+                      }}
+                      className="flex flex-col gap-2"
+                    >
+                      <input
+                        required
+                        value={editMsTitle}
+                        onChange={(e) => setEditMsTitle(e.target.value)}
+                        className="rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="date"
+                          value={editMsDate}
+                          onChange={(e) => setEditMsDate(e.target.value)}
+                          className="pf-mono rounded-lg px-2 py-1 text-[11px]"
+                          style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+                        />
+                        <div className="flex items-center gap-1">
+                          {["#c96442", "#4f93d2", "#2f9e66", "#d98a3c"].map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => setEditMsColor(hex)}
+                              className="h-4 w-4 cursor-pointer rounded-full border-2"
+                              style={{
+                                backgroundColor: hex,
+                                borderColor: editMsColor === hex ? "var(--pf-text)" : "transparent",
+                              }}
+                            />
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEditingMsId(null)}
+                          className="ml-auto cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold"
+                          style={{ backgroundColor: "var(--pf-card)" }}
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="submit"
+                          className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                          style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
+                        >
+                          Lưu
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-start gap-2">
+                          <Flag weight="BoldDuotone" size={16} color={m.color_hex} />
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold">{m.title}</div>
+                            <div className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
+                              {kindLabel} • Đích {m.target_date} • {m.completed_tasks}/{m.total_tasks} việc ({m.progress_pct}%)
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className="flex-none rounded-full px-2 py-0.5 text-[10.5px] font-bold"
+                          style={{
+                            backgroundColor:
+                              cd.tone === "done"
+                                ? "color-mix(in srgb, var(--pf-success) 16%, transparent)"
+                                : cd.tone === "danger"
+                                  ? "color-mix(in srgb, var(--pf-danger) 15%, transparent)"
+                                  : cd.tone === "warn"
+                                    ? "color-mix(in srgb, var(--pf-p2) 18%, transparent)"
+                                    : "var(--pf-card)",
+                            color:
+                              cd.tone === "done"
+                                ? "var(--pf-success)"
+                                : cd.tone === "danger"
+                                  ? "var(--pf-danger)"
+                                  : cd.tone === "warn"
+                                    ? "var(--pf-p2)"
+                                    : "var(--pf-muted)",
+                          }}
+                        >
+                          {cd.text}
+                        </span>
+                      </div>
+                      <div
+                        className="h-1.5 overflow-hidden rounded-full"
+                        style={{ backgroundColor: "var(--pf-card)" }}
+                      >
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${m.progress_pct}%`, backgroundColor: m.color_hex }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={planningMilestoneId === m.id}
+                          onClick={() => void runBackPlanner(m.id)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold disabled:opacity-60"
+                          style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
+                        >
+                          {planningMilestoneId === m.id ? (
+                            <AiSpinner size={12} />
+                          ) : (
+                            <MagicStick3 weight="BoldDuotone" size={12} color="currentColor" />
+                          )}
+                          {planningMilestoneId === m.id ? "Đang chia..." : "AI chia bước"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsId(m.id);
+                            setEditMsTitle(m.title);
+                            setEditMsDate(m.target_date);
+                            setEditMsColor(m.color_hex);
+                          }}
+                          className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold"
+                          style={{ backgroundColor: "var(--pf-card)" }}
+                        >
+                          Sửa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void softDeleteMilestone(m.id)}
+                          className="ml-auto cursor-pointer rounded-lg p-1"
+                          title="Xóa mốc (có Hoàn tác)"
+                        >
+                          <TrashBinTrash weight="BoldDuotone" size={13} color="#6e675b" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

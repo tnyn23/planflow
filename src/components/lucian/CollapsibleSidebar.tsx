@@ -1,10 +1,11 @@
 // Lucian UX/UI Prompt #417 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#417
 // Thanh ben thu gon lo xo (232px <-> 64px) voi 5 nhom thong minh theo co che Accordion mo 1 nhanh
-import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { PAPER_THEMES } from "../../lib/helpers";
+import { tr } from "../../lib/i18n";
 import { SidebarGroupId, usePlanFlowStore } from "../../store/usePlanFlowStore";
-import { Calendar, DocumentText, Flag, Settings, Widget2 } from "../icons/SolarIcons";
+import { Calendar, DocumentText, Restart, Settings, Widget2 } from "../icons/SolarIcons";
 
 interface SubLink {
   key: string;
@@ -31,6 +32,7 @@ export function CollapsibleSidebar() {
     sidebarRail,
     sidebarOpenGroup,
     selectedDate,
+    settings,
     dayTasks,
     weekTasks,
     weeklyWaitingOnly,
@@ -47,6 +49,7 @@ export function CollapsibleSidebar() {
   const navRef = useRef<HTMLUListElement | null>(null);
   const pillRef = useRef<HTMLLIElement | null>(null);
   const lastPyRef = useRef<number | null>(null);
+  const [showAllNotes, setShowAllNotes] = useState(false);
 
   const openTodayCount = dayTasks.filter((t) => t.status !== "done").length;
   const waitCount = weekTasks.filter((t) => Boolean(t.waiting_for_person)).length;
@@ -56,22 +59,14 @@ export function CollapsibleSidebar() {
       ? "dashboard"
       : activeTab === "daily" || activeTab === "weekly" || activeTab === "calendar"
         ? "plan"
-        : activeTab === "notes"
-          ? "notes"
-          : "goals";
-
-  const goMilestoneSec = (secId: string) => {
-    setActiveTab("milestones");
-    setSidebarOpenGroup("goals");
-    window.setTimeout(() => {
-      document.getElementById(secId)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 60);
-  };
+        : activeTab === "converter"
+          ? "converter"
+          : "notes";
 
   const groups: SidebarGroup[] = [
     {
       id: "dashboard",
-      label: "Tổng quan",
+      label: tr(settings.language, "nav.dashboard"),
       icon: Widget2,
       color: "#c96442",
       subs: [],
@@ -82,7 +77,7 @@ export function CollapsibleSidebar() {
     },
     {
       id: "plan",
-      label: "Kế hoạch",
+      label: tr(settings.language, "nav.plan"),
       icon: Calendar,
       color: "#d98a3c",
       badge: openTodayCount > 0 ? openTodayCount : null,
@@ -98,7 +93,7 @@ export function CollapsibleSidebar() {
       subs: [
         {
           key: "today",
-          label: "Hôm nay",
+          label: tr(settings.language, "nav.today"),
           dot: "#c96442",
           meta: openTodayCount ? String(openTodayCount) : undefined,
           active: activeTab === "daily",
@@ -109,7 +104,7 @@ export function CollapsibleSidebar() {
         },
         {
           key: "weekly",
-          label: "Tuần này (2×2)",
+          label: tr(settings.language, "nav.weekly"),
           dot: "#d98a3c",
           active: activeTab === "weekly" && !weeklyWaitingOnly,
           onClick: () => {
@@ -120,7 +115,7 @@ export function CollapsibleSidebar() {
         },
         {
           key: "calendar",
-          label: "Lịch & Âm lịch",
+          label: tr(settings.language, "nav.calendar"),
           dot: "#2f9e66",
           active: activeTab === "calendar",
           onClick: () => {
@@ -130,7 +125,7 @@ export function CollapsibleSidebar() {
         },
         {
           key: "waiting",
-          label: "Đang chờ phản hồi",
+          label: tr(settings.language, "nav.waiting"),
           dot: "#4f93d2",
           meta: waitCount ? String(waitCount) : undefined,
           active: activeTab === "weekly" && weeklyWaitingOnly,
@@ -144,7 +139,7 @@ export function CollapsibleSidebar() {
     },
     {
       id: "notes",
-      label: "Ghi chú",
+      label: tr(settings.language, "nav.notes"),
       icon: DocumentText,
       color: "#3f8f5f",
       onParentClick: () => {
@@ -156,7 +151,7 @@ export function CollapsibleSidebar() {
         if (!sidebarRail) setSidebarOpenGroup("notes");
       },
       subs: [
-        ...extras.notes.slice(0, 3).map((n) => {
+        ...(showAllNotes ? extras.notes : extras.notes.slice(0, 3)).map((n) => {
           const pt = PAPER_THEMES.find((p) => p.id === n.paper) ?? PAPER_THEMES[0];
           return {
             key: n.id,
@@ -174,11 +169,20 @@ export function CollapsibleSidebar() {
           ? [
               {
                 key: "notes-all",
-                label: `Xem tất cả (${extras.notes.length})`,
+                label: showAllNotes ? "Thu gọn" : `Xem tất cả (${extras.notes.length})`,
                 active: false,
                 onClick: () => {
+                  const next = !showAllNotes;
+                  setShowAllNotes(next);
                   setActiveTab("notes");
                   setSidebarOpenGroup("notes");
+                  if (next) {
+                    window.setTimeout(() => {
+                      document
+                        .getElementById("sec-notes-list")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }, 60);
+                  }
                 },
               },
             ]
@@ -186,45 +190,19 @@ export function CollapsibleSidebar() {
       ],
     },
     {
-      id: "goals",
-      label: "Mục tiêu",
-      icon: Flag,
-      color: "#e05a5a",
+      id: "converter",
+      label: tr(settings.language, "nav.converter"),
+      icon: Restart,
+      color: "#4f93d2",
+      subs: [],
       onParentClick: () => {
-        if (activeGroup === "goals" && !sidebarRail) {
-          setSidebarOpenGroup(sidebarOpenGroup === "goals" ? null : "goals");
-          return;
-        }
-        setActiveTab("milestones");
-        if (!sidebarRail) setSidebarOpenGroup("goals");
+        setActiveTab("converter");
+        setSidebarOpenGroup(null);
       },
-      subs: [
-        {
-          key: "ms-sec",
-          label: "Mốc quan trọng",
-          dot: "#c96442",
-          active: activeTab === "milestones",
-          onClick: () => goMilestoneSec("sec-milestones"),
-        },
-        {
-          key: "habits-sec",
-          label: "Thói quen (Habits)",
-          dot: "#2f9e66",
-          active: false,
-          onClick: () => goMilestoneSec("sec-habits"),
-        },
-        {
-          key: "wins-sec",
-          label: "Hũ Thành Tựu",
-          dot: "#d98a3c",
-          active: false,
-          onClick: () => goMilestoneSec("sec-wins"),
-        },
-      ],
     },
     {
       id: "settings",
-      label: "Cài đặt",
+      label: tr(settings.language, "header.settings"),
       icon: Settings,
       color: "#6e675b",
       subs: [],

@@ -268,6 +268,7 @@ html {
   padding: 0;
   list-style: none;
   max-height: calc(100vh - 170px);
+  overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -317,7 +318,24 @@ html {
 }
 
 .u417.is-rail .u417-it {
-  padding: 0 10px 0 13px;
+  gap: 0;
+  padding: 0 13px;
+}
+
+.u417-it svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  transition: transform 0.45s var(--ux-spring);
+}
+
+.u417-it:active svg {
+  transform: scale(0.85);
+}
+
+.u417-it .u417-lb {
+  flex: 1;
+  min-width: 0;
 }
 
 .u417-it:hover,
@@ -1231,5 +1249,37 @@ html {
     background: none;
     -webkit-text-fill-color: currentColor;
     color: var(--ux-ink-2);
+  }
+}
+
+/* Chuan in PDF A4 Executive (PD2) */
+.pf-print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+  html,
+  body,
+  .pf-ruled-canvas {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #16151b !important;
+  }
+  .pf-no-print,
+  .u417,
+  .u435,
+  .pf-pomo-float,
+  .pf-ai-dock-wrap {
+    display: none !important;
+  }
+  .pf-shell {
+    padding: 0 !important;
+  }
+  .pf-print-only {
+    display: flex !important;
   }
 }
