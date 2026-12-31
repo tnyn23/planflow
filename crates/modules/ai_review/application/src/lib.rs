@@ -163,6 +163,14 @@ pub struct AiReclassifyResultDto {
     pub used_fallback: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiTaskBreakdownDto {
+    pub parent_task_id: String,
+    pub created_tasks: Vec<WorkItemDto>,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct AiTokenUsageDto {
     pub total_tokens_today: i64,
@@ -296,6 +304,7 @@ pub trait AiReviewModuleApi: Send + Sync {
         mode: &str,
     ) -> DomainResult<AiAudioTranscribeDto>;
     fn plan_milestone_steps(&self, milestone_id: &str) -> DomainResult<AiMilestonePlanDto>;
+    fn break_down_task(&self, task_id: &str) -> DomainResult<AiTaskBreakdownDto>;
     fn reclassify_task(&self, task_id: &str) -> DomainResult<AiReclassifyResultDto>;
     fn get_token_usage_today(&self) -> DomainResult<AiTokenUsageDto>;
     fn list_learning_examples(&self) -> DomainResult<Vec<AiLearningExampleDto>>;
@@ -347,6 +356,12 @@ impl AiReviewService {
         let now = self.clock.now_utc_ms();
         let vn_day = (now + VN_OFFSET_MS).div_euclid(MS_PER_DAY);
         vn_day * MS_PER_DAY - VN_OFFSET_MS
+    }
+
+    fn today_vn_iso(&self) -> String {
+        let now = self.clock.now_utc_ms();
+        let vn_day = (now + VN_OFFSET_MS).div_euclid(MS_PER_DAY);
+        format_unix_days_iso(vn_day)
     }
 
     fn estimate_cost_usd(provider: &str, prompt_tokens: i64, completion_tokens: i64) -> f64 {
@@ -965,6 +980,7 @@ impl AiReviewModuleApi for AiReviewService {
             ms.title, ms.kind, ms.target_date
         );
 
+        let today = self.today_vn_iso();
         let mut created_tasks = Vec::new();
         if let Some((resp, provider_label)) =
             self.try_call_llm("plan_milestone", user_prompt, true, None)?
@@ -979,13 +995,16 @@ impl AiReviewModuleApi for AiReviewService {
                             ),
                         )
                     })?;
-            for step in parsed.steps.into_iter().take(5) {
+            let steps: Vec<_> = parsed.steps.into_iter().take(5).collect();
+            let dates = distribute_milestone_dates(&today, &ms.target_date, steps.len());
+            for (idx, step) in steps.into_iter().enumerate() {
                 let prio = step.priority.as_deref().unwrap_or("P2");
                 let est = step.estimate_minutes.unwrap_or(60).clamp(15, 240);
+                let planned = dates.get(idx).cloned().unwrap_or_else(|| today.clone());
                 let raw = format!("[{}] {} !{prio} ~{est}m", ms.title, step.title.trim());
                 let task = self.tasks_api.quick_capture(QuickCaptureRequest {
                     raw_input: raw,
-                    planned_date: Some(ms.target_date.clone()),
+                    planned_date: Some(planned),
                     default_quadrant: step.quadrant.or_else(|| Some("schedule".to_string())),
                     auto_classify: Some(true),
                 })?;
@@ -1006,18 +1025,22 @@ impl AiReviewModuleApi for AiReviewService {
             }
         }
 
-        // Fallback offline 3 chang lo trinh nguoc
-        for (idx, step_title) in [
+        // Fallback offline 3 chang lo trinh nguoc (rai ngay hop ly tu hom nay toi ngay dich)
+        let fallback_steps = [
             "Chặng 1: Chốt phạm vi & tài liệu đầu vào !P1 ~60m",
             "Chặng 2: Triển khai phần nội dung trọng tâm !P1 ~90m",
             "Chặng 3: Rà soát, hoàn thiện & bàn giao trước hạn !P2 ~45m",
-        ]
-        .iter()
-        .enumerate()
-        {
+        ];
+        let fallback_dates =
+            distribute_milestone_dates(&today, &ms.target_date, fallback_steps.len());
+        for (idx, step_title) in fallback_steps.iter().enumerate() {
+            let planned = fallback_dates
+                .get(idx)
+                .cloned()
+                .unwrap_or_else(|| today.clone());
             let task = self.tasks_api.quick_capture(QuickCaptureRequest {
                 raw_input: format!("[{}] {step_title}", ms.title),
-                planned_date: Some(ms.target_date.clone()),
+                planned_date: Some(planned),
                 default_quadrant: Some(if idx == 0 { "do_now" } else { "schedule" }.to_string()),
                 auto_classify: Some(true),
             })?;
@@ -1031,6 +1054,94 @@ impl AiReviewModuleApi for AiReviewService {
 
         Ok(AiMilestonePlanDto {
             milestone_title: ms.title,
+            created_tasks,
+            provider_used: "offline:heuristic".to_string(),
+            used_fallback: true,
+        })
+    }
+
+    fn break_down_task(&self, task_id: &str) -> DomainResult<AiTaskBreakdownDto> {
+        let week_tasks = self.tasks_api.list_week()?;
+        let Some(parent) = week_tasks.into_iter().find(|t| t.id == task_id) else {
+            return Err(DomainError::not_found(
+                "TASK_NOT_FOUND",
+                format!("Work item '{task_id}' was not found."),
+            ));
+        };
+
+        let total_est = parent.estimate_minutes.unwrap_or(60).clamp(45, 480);
+        let fallback_est = (total_est / 3).clamp(15, 120);
+        let short_title: String = parent.title.chars().take(60).collect();
+
+        let user_prompt = format!(
+            "Chia nhỏ công việc \"{}\" (thời lượng ước tính: {}m, ưu tiên: {}) thành đúng 3 bước hành động cụ thể, ngắn gọn để làm xong ngay.\nTrả về JSON đúng mẫu:\n{{\"steps\": [{{\"title\": \"Tên bước ngắn gọn\", \"estimate_minutes\": 20, \"priority\": \"P1|P2|P3\"}}]}}",
+            parent.title, total_est, parent.priority
+        );
+
+        let mut created_tasks = Vec::new();
+        if let Some((resp, provider_label)) =
+            self.try_call_llm("break_down_task", user_prompt, true, None)?
+        {
+            if let Ok(parsed) =
+                serde_json::from_str::<LlmMilestonePlanJson>(strip_code_fences(&resp.content))
+            {
+                for step in parsed.steps.into_iter().take(3) {
+                    let title = step.title.trim();
+                    if title.is_empty() {
+                        continue;
+                    }
+                    let prio = step.priority.as_deref().unwrap_or(&parent.priority);
+                    let est = step.estimate_minutes.unwrap_or(fallback_est).clamp(15, 180);
+                    let raw = format!("[Bước nhỏ] {title} !{prio} ~{est}m");
+                    let created = self.tasks_api.quick_capture(QuickCaptureRequest {
+                        raw_input: raw,
+                        planned_date: parent.planned_date.clone(),
+                        default_quadrant: Some(parent.quadrant.clone()),
+                        auto_classify: Some(false),
+                    })?;
+                    let linked = self.tasks_api.manual_update(ManualUpdateTaskRequest {
+                        id: created.id,
+                        category: Some(parent.category.clone()),
+                        milestone_id: parent.milestone_id.clone().map(Some),
+                        ..ManualUpdateTaskRequest::default()
+                    })?;
+                    created_tasks.push(linked);
+                }
+                if !created_tasks.is_empty() {
+                    return Ok(AiTaskBreakdownDto {
+                        parent_task_id: parent.id,
+                        created_tasks,
+                        provider_used: provider_label,
+                        used_fallback: false,
+                    });
+                }
+            }
+        }
+
+        // Fallback offline 3 buoc nho khi mat mang, vuot Token Guard hoac JSON LLM khong hop le
+        for label in [
+            format!("Chuẩn bị tài liệu & phạm vi: {short_title}"),
+            format!("Thực hiện phần lõi: {short_title}"),
+            format!("Rà soát & hoàn thiện: {short_title}"),
+        ] {
+            let raw = format!("{label} !{} ~{fallback_est}m", parent.priority);
+            let created = self.tasks_api.quick_capture(QuickCaptureRequest {
+                raw_input: raw,
+                planned_date: parent.planned_date.clone(),
+                default_quadrant: Some(parent.quadrant.clone()),
+                auto_classify: Some(false),
+            })?;
+            let linked = self.tasks_api.manual_update(ManualUpdateTaskRequest {
+                id: created.id,
+                category: Some(parent.category.clone()),
+                milestone_id: parent.milestone_id.clone().map(Some),
+                ..ManualUpdateTaskRequest::default()
+            })?;
+            created_tasks.push(linked);
+        }
+
+        Ok(AiTaskBreakdownDto {
+            parent_task_id: parent.id,
             created_tasks,
             provider_used: "offline:heuristic".to_string(),
             used_fallback: true,
@@ -1141,10 +1252,86 @@ impl AiReviewModuleApi for AiReviewService {
     }
 }
 
+fn parse_iso_to_unix_days(iso: &str) -> Option<i64> {
+    let mut parts = iso.split('-');
+    let y: i64 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let d: u32 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y_adj = if m <= 2 { y - 1 } else { y };
+    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+    let yoe = y_adj - era * 400;
+    let mp = i64::from(if m > 2 { m - 3 } else { m + 9 });
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+fn format_unix_days_iso(days: i64) -> String {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y_final = if m <= 2 { y + 1 } else { y };
+    format!("{y_final:04}-{m:02}-{d:02}")
+}
+
+// Rai deu ngay du kien cho cac buoc lo trinh nguoc tu hom nay den truoc/bang ngay dich
+pub fn distribute_milestone_dates(today_iso: &str, target_iso: &str, count: usize) -> Vec<String> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let (Some(start), Some(end)) = (
+        parse_iso_to_unix_days(today_iso),
+        parse_iso_to_unix_days(target_iso),
+    ) else {
+        return vec![today_iso.to_string(); count];
+    };
+    let span = end - start;
+    if span <= 0 {
+        return vec![today_iso.to_string(); count];
+    }
+    let count_i = i64::try_from(count).unwrap_or(1);
+    (0..count_i)
+        .map(|i| {
+            let offset = if span >= count_i {
+                (((i + 1) * span) / count_i - 1).clamp(0, span)
+            } else {
+                (((i + 1) * span) / count_i).clamp(0, span)
+            };
+            format_unix_days_iso(start + offset)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distribute_milestone_dates_spreads_steps_across_available_days() {
+        assert_eq!(
+            distribute_milestone_dates("2026-12-31", "2027-01-09", 3),
+            vec!["2027-01-02", "2027-01-05", "2027-01-08"]
+        );
+        assert_eq!(
+            distribute_milestone_dates("2026-12-31", "2027-01-02", 3),
+            vec!["2026-12-31", "2027-01-01", "2027-01-02"]
+        );
+        assert_eq!(
+            distribute_milestone_dates("2026-12-31", "2026-12-29", 3),
+            vec!["2026-12-31", "2026-12-31", "2026-12-31"]
+        );
+        assert!(distribute_milestone_dates("2026-12-31", "2027-01-10", 0).is_empty());
+    }
 
     // Regression test cho loi serde Option<Option<String>>: null phai thanh Some(None) de xoa planned_date
     #[test]

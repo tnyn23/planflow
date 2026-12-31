@@ -12,4 +12,7 @@ pub trait TaskRepository: Send + Sync {
     fn list_unfinished_before_date(&self, date: &str) -> DomainResult<Vec<WorkItem>>;
     fn count_mit_for_date(&self, date: &str, exclude_id: Option<&str>) -> DomainResult<usize>;
     fn find_milestone_id_by_hint(&self, hint: &str) -> DomainResult<Option<String>>;
+    fn list_deleted(&self) -> DomainResult<Vec<WorkItem>>;
+    fn purge_by_id(&self, id: &str) -> DomainResult<()>;
+    fn purge_deleted_older_than(&self, cutoff_utc_ms: i64) -> DomainResult<usize>;
 }

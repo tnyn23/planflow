@@ -121,6 +121,62 @@ impl MilestoneRepository for SqliteMilestoneRepository {
         }
     }
 
+    fn find_by_id_including_deleted(&self, id: &str) -> DomainResult<Option<Milestone>> {
+        let conn = self.db.lock()?;
+        let row = conn
+            .query_row(
+                "SELECT id, title, kind, target_date, is_lunar, color_hex, status,
+                        created_at_utc, updated_at_utc, deleted_at_utc
+                 FROM milestones WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)? != 0,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, Option<i64>>(9)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|err| {
+                DomainError::unexpected("DB_FIND_MILESTONE_ANY", format!("Find milestone: {err}"))
+            })?;
+
+        match row {
+            Some((
+                id,
+                title,
+                kind,
+                target_date,
+                is_lunar,
+                color,
+                status,
+                created,
+                updated,
+                del,
+            )) => Ok(Some(Milestone::rehydrate(
+                id,
+                title,
+                MilestoneKind::parse(&kind)?,
+                target_date,
+                is_lunar,
+                color,
+                MilestoneStatus::parse(&status)?,
+                created,
+                updated,
+                del,
+            ))),
+            None => Ok(None),
+        }
+    }
+
     fn list_active_with_stats(&self) -> DomainResult<Vec<MilestoneWithStats>> {
         let conn = self.db.lock()?;
         let mut stmt = conn
@@ -184,5 +240,97 @@ impl MilestoneRepository for SqliteMilestoneRepository {
             });
         }
         Ok(out)
+    }
+
+    fn list_deleted(&self) -> DomainResult<Vec<Milestone>> {
+        let conn = self.db.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, kind, target_date, is_lunar, color_hex, status,
+                        created_at_utc, updated_at_utc, deleted_at_utc
+                 FROM milestones
+                 WHERE deleted_at_utc IS NOT NULL
+                 ORDER BY deleted_at_utc DESC",
+            )
+            .map_err(|err| {
+                DomainError::unexpected(
+                    "DB_LIST_DELETED_MILESTONES_PREP",
+                    format!("Prepare deleted milestones: {err}"),
+                )
+            })?;
+
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)? != 0,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
+                ))
+            })
+            .map_err(|err| {
+                DomainError::unexpected(
+                    "DB_LIST_DELETED_MILESTONES",
+                    format!("Run deleted milestones query: {err}"),
+                )
+            })?;
+
+        let mut out = Vec::new();
+        for item in rows {
+            let (id, title, kind, date, is_lunar, color, status, created, updated, del) = item
+                .map_err(|err| {
+                    DomainError::unexpected(
+                        "DB_LIST_DELETED_MILESTONES_ROW",
+                        format!("Read deleted milestone row: {err}"),
+                    )
+                })?;
+            out.push(Milestone::rehydrate(
+                id,
+                title,
+                MilestoneKind::parse(&kind)?,
+                date,
+                is_lunar,
+                color,
+                MilestoneStatus::parse(&status)?,
+                created,
+                updated,
+                del,
+            ));
+        }
+        Ok(out)
+    }
+
+    fn purge_by_id(&self, id: &str) -> DomainResult<()> {
+        let conn = self.db.lock()?;
+        conn.execute(
+            "DELETE FROM milestones WHERE id = ?1 AND deleted_at_utc IS NOT NULL",
+            [id],
+        )
+        .map_err(|err| {
+            DomainError::unexpected("DB_PURGE_MILESTONE", format!("Purge milestone: {err}"))
+        })?;
+        Ok(())
+    }
+
+    fn purge_deleted_older_than(&self, cutoff_utc_ms: i64) -> DomainResult<usize> {
+        let conn = self.db.lock()?;
+        let removed = conn
+            .execute(
+                "DELETE FROM milestones WHERE deleted_at_utc IS NOT NULL AND deleted_at_utc < ?1",
+                [cutoff_utc_ms],
+            )
+            .map_err(|err| {
+                DomainError::unexpected(
+                    "DB_PURGE_OLD_MILESTONES",
+                    format!("Purge expired milestones: {err}"),
+                )
+            })?;
+        Ok(removed)
     }
 }

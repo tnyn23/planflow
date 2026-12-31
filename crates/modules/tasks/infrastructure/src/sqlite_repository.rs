@@ -310,6 +310,66 @@ impl TaskRepository for SqliteTaskRepository {
             )
         })
     }
+
+    fn list_deleted(&self) -> DomainResult<Vec<WorkItem>> {
+        let conn = self.db.lock()?;
+        let sql = format!(
+            "SELECT {SELECT_COLUMNS} FROM work_items
+             WHERE deleted_at_utc IS NOT NULL
+             ORDER BY deleted_at_utc DESC"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|err| {
+            DomainError::unexpected(
+                "DB_LIST_DELETED_PREPARE",
+                format!("Prepare deleted tasks query: {err}"),
+            )
+        })?;
+        let rows = stmt.query_map([], Self::map_row).map_err(|err| {
+            DomainError::unexpected(
+                "DB_LIST_DELETED_QUERY",
+                format!("Run deleted tasks query: {err}"),
+            )
+        })?;
+        let mut items = Vec::new();
+        for row in rows {
+            let raw = row.map_err(|err| {
+                DomainError::unexpected(
+                    "DB_LIST_DELETED_ROW",
+                    format!("Read deleted task row: {err}"),
+                )
+            })?;
+            items.push(Self::to_entity(raw)?);
+        }
+        Ok(items)
+    }
+
+    fn purge_by_id(&self, id: &str) -> DomainResult<()> {
+        let conn = self.db.lock()?;
+        conn.execute(
+            "DELETE FROM work_items WHERE id = ?1 AND deleted_at_utc IS NOT NULL",
+            [id],
+        )
+        .map_err(|err| {
+            DomainError::unexpected("DB_PURGE_TASK_FAILED", format!("Purge work item: {err}"))
+        })?;
+        Ok(())
+    }
+
+    fn purge_deleted_older_than(&self, cutoff_utc_ms: i64) -> DomainResult<usize> {
+        let conn = self.db.lock()?;
+        let removed = conn
+            .execute(
+                "DELETE FROM work_items WHERE deleted_at_utc IS NOT NULL AND deleted_at_utc < ?1",
+                [cutoff_utc_ms],
+            )
+            .map_err(|err| {
+                DomainError::unexpected(
+                    "DB_PURGE_OLD_TASKS_FAILED",
+                    format!("Purge expired work items: {err}"),
+                )
+            })?;
+        Ok(removed)
+    }
 }
 
 #[cfg(test)]

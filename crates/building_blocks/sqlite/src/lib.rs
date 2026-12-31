@@ -185,6 +185,43 @@ impl SharedSqliteDb {
             )
         })
     }
+
+    // Tao ban sao luu online nhat quan (an toan voi che do WAL) bang VACUUM INTO
+    pub fn vacuum_into(&self, target_path: &Path) -> DomainResult<()> {
+        if let Some(parent) = target_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|err| {
+                    DomainError::unexpected(
+                        "BACKUP_DIR_CREATE_FAILED",
+                        format!("Failed to create backup directory: {err}"),
+                    )
+                })?;
+            }
+        }
+        if target_path.exists() {
+            std::fs::remove_file(target_path).map_err(|err| {
+                DomainError::unexpected(
+                    "BACKUP_REPLACE_FAILED",
+                    format!("Failed to replace existing snapshot file: {err}"),
+                )
+            })?;
+        }
+        let target_str = target_path.to_str().ok_or_else(|| {
+            DomainError::validation(
+                "BACKUP_INVALID_PATH",
+                "Snapshot target path must be valid UTF-8.",
+            )
+        })?;
+        let conn = self.lock()?;
+        conn.execute("VACUUM INTO ?1", [target_str])
+            .map_err(|err| {
+                DomainError::unexpected(
+                    "BACKUP_VACUUM_FAILED",
+                    format!("Failed to create SQLite snapshot: {err}"),
+                )
+            })?;
+        Ok(())
+    }
 }
 
 pub fn apply_migrations(conn: &mut Connection) -> DomainResult<()> {

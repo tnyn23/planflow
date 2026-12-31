@@ -314,6 +314,32 @@ impl TasksModuleApi for TasksService {
         Ok(WorkItemDto::from_entity(&item, now))
     }
 
+    fn list_deleted(&self) -> DomainResult<Vec<WorkItemDto>> {
+        let now = self.clock.now_utc_ms();
+        let items = self.repository.list_deleted()?;
+        Ok(items
+            .iter()
+            .map(|item| WorkItemDto::from_entity(item, now))
+            .collect())
+    }
+
+    fn purge_deleted(&self, id: &str) -> DomainResult<()> {
+        let cleaned = id.trim();
+        if cleaned.is_empty() {
+            return Err(DomainError::validation(
+                "TASKS_INVALID_ID",
+                "WorkItem id cannot be empty.",
+            ));
+        }
+        self.repository.purge_by_id(cleaned)
+    }
+
+    fn purge_expired_deleted(&self, retention_days: u32) -> DomainResult<usize> {
+        let retention_ms = i64::from(retention_days) * 86_400_000;
+        let cutoff = self.clock.now_utc_ms().saturating_sub(retention_ms);
+        self.repository.purge_deleted_older_than(cutoff)
+    }
+
     fn rollover_yesterday(&self, today_date: &str) -> DomainResult<RolloverResultDto> {
         let now = self.clock.now_utc_ms();
         let unfinished = self.repository.list_unfinished_before_date(today_date)?;
@@ -427,6 +453,32 @@ mod tests {
 
         fn find_milestone_id_by_hint(&self, _hint: &str) -> DomainResult<Option<String>> {
             Ok(None)
+        }
+
+        fn list_deleted(&self) -> DomainResult<Vec<WorkItem>> {
+            Ok(self
+                .items
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|x| x.deleted_at_utc().is_some())
+                .cloned()
+                .collect())
+        }
+
+        fn purge_by_id(&self, id: &str) -> DomainResult<()> {
+            let mut guard = self.items.lock().unwrap();
+            if guard.get(id).is_some_and(|x| x.deleted_at_utc().is_some()) {
+                guard.remove(id);
+            }
+            Ok(())
+        }
+
+        fn purge_deleted_older_than(&self, cutoff_utc_ms: i64) -> DomainResult<usize> {
+            let mut guard = self.items.lock().unwrap();
+            let before = guard.len();
+            guard.retain(|_, v| !v.deleted_at_utc().is_some_and(|ts| ts < cutoff_utc_ms));
+            Ok(before - guard.len())
         }
     }
 
@@ -562,5 +614,53 @@ mod tests {
         let restored = svc.restore_soft_deleted(&created.id).unwrap();
         assert_eq!(restored.id, created.id);
         assert_eq!(svc.list_by_day("2026-12-30").unwrap().len(), 1);
+    }
+
+    // Traceability: BR-004, BK3, TC-019
+    #[test]
+    fn purge_expired_deleted_removes_only_items_older_than_retention_window() {
+        let day_ms: i64 = 86_400_000;
+        let repo = Arc::new(InMemoryRepo::new());
+        let ids = Arc::new(SeqIds(Mutex::new(0)));
+
+        let svc_old = TasksService::new(
+            Arc::clone(&repo) as Arc<dyn TaskRepository>,
+            Arc::new(FixedClock::new(1_000 * day_ms)),
+            Arc::clone(&ids) as Arc<dyn IdGenerator>,
+        );
+        let old_task = svc_old
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Old task to purge".to_string(),
+                planned_date: Some("2026-11-01".to_string()),
+                default_quadrant: None,
+                auto_classify: Some(false),
+            })
+            .unwrap();
+        svc_old.soft_delete(&old_task.id).unwrap();
+
+        let svc_recent = TasksService::new(
+            Arc::clone(&repo) as Arc<dyn TaskRepository>,
+            Arc::new(FixedClock::new(1_025 * day_ms)),
+            Arc::clone(&ids) as Arc<dyn IdGenerator>,
+        );
+        let recent_task = svc_recent
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Recent deleted task".to_string(),
+                planned_date: Some("2026-12-20".to_string()),
+                default_quadrant: None,
+                auto_classify: Some(false),
+            })
+            .unwrap();
+        svc_recent.soft_delete(&recent_task.id).unwrap();
+
+        let svc_now = TasksService::new(repo, Arc::new(FixedClock::new(1_035 * day_ms)), ids);
+        assert_eq!(svc_now.list_deleted().unwrap().len(), 2);
+
+        let purged = svc_now.purge_expired_deleted(30).unwrap();
+        assert_eq!(purged, 1);
+
+        let remaining = svc_now.list_deleted().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, recent_task.id);
     }
 }

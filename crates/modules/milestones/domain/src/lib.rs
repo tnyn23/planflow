@@ -207,6 +207,11 @@ impl Milestone {
         self.updated_at_utc = now_utc_ms;
     }
 
+    pub fn restore(&mut self, now_utc_ms: i64) {
+        self.deleted_at_utc = None;
+        self.updated_at_utc = now_utc_ms;
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -258,5 +263,9 @@ pub struct MilestoneWithStats {
 pub trait MilestoneRepository: Send + Sync {
     fn save(&self, milestone: &Milestone) -> DomainResult<()>;
     fn find_by_id(&self, id: &str) -> DomainResult<Option<Milestone>>;
+    fn find_by_id_including_deleted(&self, id: &str) -> DomainResult<Option<Milestone>>;
     fn list_active_with_stats(&self) -> DomainResult<Vec<MilestoneWithStats>>;
+    fn list_deleted(&self) -> DomainResult<Vec<Milestone>>;
+    fn purge_by_id(&self, id: &str) -> DomainResult<()>;
+    fn purge_deleted_older_than(&self, cutoff_utc_ms: i64) -> DomainResult<usize>;
 }

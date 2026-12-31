@@ -536,6 +536,8 @@ fn build_starter_extras_value(base_days: i64) -> serde_json::Value {
                 "paper": "lavender",
                 "title": format!("Nhật ký hôm nay — {today_vi}"),
                 "path": ["Trang chủ", "Học tập", "Nhật ký", "Hôm nay"],
+                "date": d(0),
+                "kind": "daily",
                 "body": "Sáng nay ưu tiên viết xong Chương 2 đồ án tốt nghiệp trước 11:00 rồi xem lại [[Biên bản họp nhóm Đồ án tốt nghiệp]]. Giữ 3 việc trọng tâm (MIT), nhắc bạn Nam gửi slide demo trước 15:00, chiều chạy bộ 30 phút và rà [[Checklist chuẩn bị CV & Thực tập]].",
                 "html": "<p><i>\"Sáng nay ưu tiên viết xong <b>Chương 2 Đồ án tốt nghiệp</b> trước <b>11:00</b>, sau đó rà lại [[Biên bản họp nhóm Đồ án tốt nghiệp]] trước buổi gặp thầy.\"</i></p><ul><li>Giữ đúng <b>3 việc trọng tâm (MIT)</b>, không để việc lặt vặt làm phân tâm.</li><li>Nhắc <b>bạn Nam</b> gửi phần slide demo trước <b>15:00</b> để kịp ghép bài.</li><li>Chiều chạy bộ 30 phút cho đỡ mỏi lưng và xem lại [[Checklist chuẩn bị CV & Thực tập]].</li></ul>",
                 "attachments": [],
@@ -546,6 +548,8 @@ fn build_starter_extras_value(base_days: i64) -> serde_json::Value {
                 "paper": "cream",
                 "title": "Biên bản họp nhóm Đồ án tốt nghiệp",
                 "path": ["Trang chủ", "Học tập", "Đồ án", "Biên bản họp"],
+                "date": d(0),
+                "kind": "meeting",
                 "body": "Họp nhóm đồ án (mình, Nam, Linh) cùng thầy Tuấn hướng dẫn: chốt nộp bản thảo Chương 1-3 trước 17:00 ngày 03/01. Mình làm phần phân tích hệ thống và ghép báo cáo, Nam làm slide demo chạy thử, Linh hoàn thiện phần khảo sát người dùng gửi trước tối mai. Hẹn họp lại 09:00 sáng mai để tổng duyệt.",
                 "html": "<p>Họp nhóm đồ án (<b>mình, Nam, Linh</b>) cùng <b>thầy Tuấn</b> hướng dẫn:</p><ul><li><b>Mốc chốt:</b> Nộp bản thảo Chương 1–3 trước <b>17:00</b> lên hệ thống trường.</li><li><b>Phân công:</b> Mình hoàn thiện Chương 2 &amp; ghép báo cáo; <b>Nam</b> làm slide demo; <b>Linh</b> tổng hợp khảo sát người dùng gửi trước tối mai.</li><li><b>Buổi hẹn tiếp theo:</b> <b>09:00</b> sáng mai họp nhóm tổng duyệt slide.</li></ul>",
                 "attachments": [],
@@ -556,6 +560,8 @@ fn build_starter_extras_value(base_days: i64) -> serde_json::Value {
                 "paper": "mint",
                 "title": "Checklist chuẩn bị CV & Thực tập",
                 "path": ["Trang chủ", "Cá nhân", "Thực tập", "Chuẩn bị"],
+                "date": d(0),
+                "kind": "study",
                 "body": "Rút gọn CV trong 1 trang A4, dọn gọn dự án nổi bật trên GitHub, ôn 10 câu hỏi phỏng vấn cơ bản và giữ chi tiêu sinh viên gọn gàng trong tháng.",
                 "html": "<ul><li>Rút gọn CV trong <b>1 trang A4</b>, nêu rõ vai trò trong đồ án tốt nghiệp.</li><li>Dọn gọn 2–3 dự án tâm đắc trên GitHub kèm ảnh chụp màn hình và README dễ hiểu.</li><li>Ôn trước câu giới thiệu bản thân (2 phút) và 10 câu hỏi phỏng vấn cơ bản.</li><li>Giữ ngân sách sinh viên gọn gàng, đi ngủ trước <b>23:30</b>.</li></ul>",
                 "attachments": [],
@@ -563,9 +569,10 @@ fn build_starter_extras_value(base_days: i64) -> serde_json::Value {
             }
         ],
         "readingList": [
-            { "title": "Cách viết Đồ án tốt nghiệp mạch lạc & trình bày thuyết phục", "url": "tailieusinhvien.vn", "status": "Đang đọc" },
-            { "title": "Hướng dẫn viết CV sinh viên năm 4 gọn trong 1 trang A4", "url": "careerviet.vn/cv-tips", "status": "Đã đọc" },
-            { "title": "30 câu hỏi phỏng vấn thực tập sinh phổ biến", "url": "interviewguide.dev", "status": "Chưa đọc" }
+            { "title": "Đề cương & cấu trúc Chương 1–3 Đồ án", "url": "tailieusinhvien.vn", "status": "Đang đọc", "noteId": "n-1" },
+            { "title": "Slide báo cáo tiến độ & mẫu biên bản họp nhóm", "url": "docs.google.com/presentation", "status": "Đang đọc", "noteId": "n-2" },
+            { "title": "Hướng dẫn viết CV sinh viên năm 4 gọn trong 1 trang A4", "url": "careerviet.vn/cv-tips", "status": "Đã đọc", "noteId": "n-3" },
+            { "title": "30 câu hỏi phỏng vấn thực tập sinh phổ biến", "url": "interviewguide.dev", "status": "Chưa đọc", "noteId": "n-3" }
         ],
         "habits": [
             { "id": "h-1", "name": "Tập trung làm đồ án 2h sáng", "days": [1,1,1,0,1,1,1,1,1,0,1,1,1,1,0,1,1,1,1,1,0,1,1,1,1,1,1,0,1,1,1,1,1,0,1] },

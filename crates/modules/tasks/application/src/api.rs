@@ -21,5 +21,8 @@ pub trait TasksModuleApi: Send + Sync {
     fn apply_confirmed_ai_change(&self, change: ConfirmedAiChange) -> DomainResult<WorkItemDto>;
     fn soft_delete(&self, id: &str) -> DomainResult<()>;
     fn restore_soft_deleted(&self, id: &str) -> DomainResult<WorkItemDto>;
+    fn list_deleted(&self) -> DomainResult<Vec<WorkItemDto>>;
+    fn purge_deleted(&self, id: &str) -> DomainResult<()>;
+    fn purge_expired_deleted(&self, retention_days: u32) -> DomainResult<usize>;
     fn rollover_yesterday(&self, today_date: &str) -> DomainResult<RolloverResultDto>;
 }

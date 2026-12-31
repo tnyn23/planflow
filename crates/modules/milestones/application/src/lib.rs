@@ -82,6 +82,10 @@ pub trait MilestonesModuleApi: Send + Sync {
     fn create_milestone(&self, request: CreateMilestoneRequest) -> DomainResult<MilestoneDto>;
     fn update_milestone(&self, request: UpdateMilestoneRequest) -> DomainResult<MilestoneDto>;
     fn soft_delete_milestone(&self, id: &str) -> DomainResult<()>;
+    fn list_deleted_milestones(&self) -> DomainResult<Vec<MilestoneDto>>;
+    fn restore_milestone(&self, id: &str) -> DomainResult<MilestoneDto>;
+    fn purge_milestone(&self, id: &str) -> DomainResult<()>;
+    fn purge_expired_deleted(&self, retention_days: u32) -> DomainResult<usize>;
 }
 
 pub struct MilestonesService {
@@ -186,5 +190,60 @@ impl MilestonesModuleApi for MilestonesService {
         })?;
         milestone.soft_delete(now);
         self.repository.save(&milestone)
+    }
+
+    fn list_deleted_milestones(&self) -> DomainResult<Vec<MilestoneDto>> {
+        let deleted = self.repository.list_deleted()?;
+        Ok(deleted
+            .into_iter()
+            .map(|milestone| {
+                MilestoneDto::from_with_stats(&MilestoneWithStats {
+                    milestone,
+                    total_tasks: 0,
+                    completed_tasks: 0,
+                })
+            })
+            .collect())
+    }
+
+    fn restore_milestone(&self, id: &str) -> DomainResult<MilestoneDto> {
+        let now = self.clock.now_utc_ms();
+        let mut milestone = self
+            .repository
+            .find_by_id_including_deleted(id)?
+            .ok_or_else(|| {
+                DomainError::not_found(
+                    "MILESTONES_NOT_FOUND",
+                    format!("Milestone '{id}' was not found."),
+                )
+            })?;
+        milestone.restore(now);
+        self.repository.save(&milestone)?;
+        let all = self.repository.list_active_with_stats()?;
+        if let Some(found) = all.iter().find(|x| x.milestone.id() == milestone.id()) {
+            return Ok(MilestoneDto::from_with_stats(found));
+        }
+        Ok(MilestoneDto::from_with_stats(&MilestoneWithStats {
+            milestone,
+            total_tasks: 0,
+            completed_tasks: 0,
+        }))
+    }
+
+    fn purge_milestone(&self, id: &str) -> DomainResult<()> {
+        let cleaned = id.trim();
+        if cleaned.is_empty() {
+            return Err(DomainError::validation(
+                "MILESTONES_INVALID_ID",
+                "Milestone id cannot be empty.",
+            ));
+        }
+        self.repository.purge_by_id(cleaned)
+    }
+
+    fn purge_expired_deleted(&self, retention_days: u32) -> DomainResult<usize> {
+        let retention_ms = i64::from(retention_days) * 86_400_000;
+        let cutoff = self.clock.now_utc_ms().saturating_sub(retention_ms);
+        self.repository.purge_deleted_older_than(cutoff)
     }
 }

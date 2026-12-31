@@ -1,5 +1,6 @@
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use planflow_ai_review_application::{AiCompletionProvider, AiReviewModuleApi, AiReviewService};
 use planflow_ai_review_infrastructure::{
@@ -19,10 +20,16 @@ use planflow_tasks_infrastructure::{SqliteTaskRepository, UuidV4Generator};
 
 // Trang thai ung dung giu cac Public ModuleApi (khong chua logic nghiep vu)
 pub struct AppState {
+    pub db: SharedSqliteDb,
+    pub backup_dir: PathBuf,
     pub tasks: Arc<dyn TasksModuleApi>,
     pub milestones: Arc<dyn MilestonesModuleApi>,
     pub ai_review: Arc<dyn AiReviewModuleApi>,
     pub settings: Arc<dyn SettingsModuleApi>,
+    pub minimize_to_tray: Arc<AtomicBool>,
+    pub ctrl_drag_donut: Arc<AtomicBool>,
+    pub donut_busy: Arc<AtomicBool>,
+    pub active_shortcut: Arc<Mutex<String>>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -32,10 +39,24 @@ impl std::fmt::Debug for AppState {
 }
 
 impl AppState {
+    #[allow(dead_code)]
     pub fn open_file(path: impl AsRef<Path>) -> DomainResult<Self> {
+        let path_ref = path.as_ref();
+        let backup_dir = path_ref
+            .parent()
+            .map(|p| p.join("backups"))
+            .unwrap_or_else(|| PathBuf::from("backups"));
+        Self::open_file_with_backups(path_ref, backup_dir)
+    }
+
+    pub fn open_file_with_backups(
+        path: impl AsRef<Path>,
+        backup_dir: PathBuf,
+    ) -> DomainResult<Self> {
         let db = SharedSqliteDb::open_file(path)?;
-        Ok(Self::build(
+        Ok(Self::build_with_backup_dir(
             db,
+            backup_dir,
             Arc::new(WindowsKeyringSecretStore),
             Arc::new(MultiProviderAiClient),
         ))
@@ -53,6 +74,20 @@ impl AppState {
 
     pub fn build(
         db: SharedSqliteDb,
+        secrets: Arc<dyn SecretStore>,
+        ai_provider: Arc<dyn AiCompletionProvider>,
+    ) -> Self {
+        Self::build_with_backup_dir(
+            db,
+            std::env::temp_dir().join("planflow_backups_test"),
+            secrets,
+            ai_provider,
+        )
+    }
+
+    pub fn build_with_backup_dir(
+        db: SharedSqliteDb,
+        backup_dir: PathBuf,
         secrets: Arc<dyn SecretStore>,
         ai_provider: Arc<dyn AiCompletionProvider>,
     ) -> Self {
@@ -77,7 +112,7 @@ impl AppState {
         ));
 
         let ai_review: Arc<dyn AiReviewModuleApi> = Arc::new(AiReviewService::new(
-            Arc::new(SqliteAiReviewRepository::new(db)),
+            Arc::new(SqliteAiReviewRepository::new(db.clone())),
             Arc::clone(&tasks),
             Arc::clone(&milestones),
             Arc::clone(&settings),
@@ -87,10 +122,16 @@ impl AppState {
         ));
 
         Self {
+            db,
+            backup_dir,
             tasks,
             milestones,
             ai_review,
             settings,
+            minimize_to_tray: Arc::new(AtomicBool::new(true)),
+            ctrl_drag_donut: Arc::new(AtomicBool::new(true)),
+            donut_busy: Arc::new(AtomicBool::new(false)),
+            active_shortcut: Arc::new(Mutex::new(String::new())),
         }
     }
 }
@@ -226,5 +267,108 @@ mod tests {
 
         let rev = state.ai_review.run_daily_review("2026-12-31").unwrap();
         assert_eq!(rev.provider, "heuristic");
+    }
+
+    // Traceability: FR-009, X5, TC-013
+    #[test]
+    fn break_down_task_creates_three_subtasks_with_llm_and_offline_fallback() {
+        let db = SharedSqliteDb::open_in_memory().unwrap();
+        let fake = Arc::new(FakeAiProvider::new(
+            r#"{"steps":[
+                {"title":"Đọc tài liệu Chương 2","estimate_minutes":30,"priority":"P1"},
+                {"title":"Vẽ sơ đồ ERD & kiến trúc","estimate_minutes":30,"priority":"P1"},
+                {"title":"Rà soát nội dung với thầy","estimate_minutes":30,"priority":"P2"}
+            ]}"#,
+            200,
+            120,
+        ));
+        let state = AppState::build(db, Arc::new(InMemorySecretStore::default()), fake);
+        state
+            .settings
+            .update_ai_config(UpdateAiConfigRequest {
+                provider: Some("ollama".to_string()),
+                model: Some("qwen2.5:7b".to_string()),
+                daily_token_limit: Some(10_000),
+                ..UpdateAiConfigRequest::default()
+            })
+            .unwrap();
+
+        let parent = state
+            .tasks
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Hoàn thành Chương 2 đồ án !P1 ~90m".to_string(),
+                planned_date: Some("2026-12-31".to_string()),
+                default_quadrant: Some("do_now".to_string()),
+                auto_classify: Some(false),
+            })
+            .unwrap();
+
+        let llm_res = state.ai_review.break_down_task(&parent.id).unwrap();
+        assert!(!llm_res.used_fallback);
+        assert_eq!(llm_res.created_tasks.len(), 3);
+        assert!(llm_res
+            .created_tasks
+            .iter()
+            .all(|t| t.planned_date.as_deref() == Some("2026-12-31") && !t.is_mit));
+
+        // Chuyen sang offline -> fallback heuristic van tao du 3 buoc nho
+        state
+            .settings
+            .update_ai_config(UpdateAiConfigRequest {
+                provider: Some("offline".to_string()),
+                ..UpdateAiConfigRequest::default()
+            })
+            .unwrap();
+        let off_res = state.ai_review.break_down_task(&parent.id).unwrap();
+        assert!(off_res.used_fallback);
+        assert_eq!(off_res.created_tasks.len(), 3);
+    }
+
+    // Traceability: BR-004, BK3, TC-019
+    #[test]
+    fn trash_lists_restores_and_purges_tasks_and_milestones() {
+        let db = SharedSqliteDb::open_in_memory().unwrap();
+        let state = AppState::from_db(db);
+
+        let task = state
+            .tasks
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Việc tạm cần xóa ~20m".to_string(),
+                planned_date: Some("2026-12-31".to_string()),
+                default_quadrant: None,
+                auto_classify: Some(false),
+            })
+            .unwrap();
+        let ms = state
+            .milestones
+            .create_milestone(planflow_milestones_application::CreateMilestoneRequest {
+                title: "Mốc tạm thời".to_string(),
+                kind: "deadline".to_string(),
+                target_date: "2027-01-20".to_string(),
+                is_lunar: Some(false),
+                color_hex: None,
+            })
+            .unwrap();
+
+        state.tasks.soft_delete(&task.id).unwrap();
+        state.milestones.soft_delete_milestone(&ms.id).unwrap();
+        assert_eq!(state.tasks.list_deleted().unwrap().len(), 1);
+        assert_eq!(state.milestones.list_deleted_milestones().unwrap().len(), 1);
+
+        // Khoi phuc lai thanh cong
+        state.tasks.restore_soft_deleted(&task.id).unwrap();
+        state.milestones.restore_milestone(&ms.id).unwrap();
+        assert_eq!(state.tasks.list_deleted().unwrap().len(), 0);
+        assert_eq!(state.milestones.list_deleted_milestones().unwrap().len(), 0);
+        assert_eq!(state.tasks.list_week().unwrap().len(), 1);
+        assert_eq!(state.milestones.list_milestones().unwrap().len(), 1);
+
+        // Xoa mem lai -> xoa vinh vien
+        state.tasks.soft_delete(&task.id).unwrap();
+        state.milestones.soft_delete_milestone(&ms.id).unwrap();
+        state.tasks.purge_deleted(&task.id).unwrap();
+        state.milestones.purge_milestone(&ms.id).unwrap();
+        assert_eq!(state.tasks.list_deleted().unwrap().len(), 0);
+        assert_eq!(state.milestones.list_deleted_milestones().unwrap().len(), 0);
     }
 }
