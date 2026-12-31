@@ -1,30 +1,46 @@
-// Man hinh Ke hoach Ngay (N1): Dai tuan truot lo xo manh + Lucian #431 + Loc 5 nhom + Timebox 08:00-19:00
-import { useMemo, useState } from "react";
+// Man hinh Ke hoach Ngay (N1): Dai tuan truot lo xo manh + Lucian #431 + Loc 5 nhom + Truc gio Timebox Pointer Drag-Drop 60fps
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Calendar,
+  CheckCircle,
   ClockCircle,
   DangerTriangle,
+  MagicStick3,
   Restart,
+  SliderVertical,
   Sun2,
 } from "../../components/icons/SolarIcons";
 import { SpringDatePicker } from "../../components/lucian/SpringDatePicker";
 import { MessageBoxInput } from "../../components/uiverse/MessageBoxInput";
 import { formatViDate, isoFromYmd, TASK_CATEGORIES } from "../../lib/helpers";
+import type { WorkItemDto } from "../../lib/ipc";
+import {
+  buildTimeboxSlots,
+  detectTimeboxOverlaps,
+  formatDurationLabel,
+  formatMinsToHHMM,
+  normalizeTimeboxPrefs,
+  parseHHMMToMins,
+  planSmartTimebox,
+  TIMEBOX_PRESETS,
+  TimeboxPrefs,
+} from "../../lib/timebox";
 import { formatLocalIsoDate, usePlanFlowStore } from "../../store/usePlanFlowStore";
 import { TaskCard } from "./TaskCard";
 
-const TIMEBOX_SLOTS = [
-  { label: "08:00", mins: 480 },
-  { label: "09:00", mins: 540 },
-  { label: "10:00", mins: 600 },
-  { label: "11:00", mins: 660 },
-  { label: "13:00", mins: 780 },
-  { label: "14:00", mins: 840 },
-  { label: "15:30", mins: 930 },
-  { label: "16:30", mins: 990 },
-  { label: "18:00", mins: 1080 },
-];
+const START_HOURS = Array.from({ length: 23 }, (_, i) => i);
+const END_HOURS = Array.from({ length: 24 }, (_, i) => i + 1);
+
+interface PointerDragState {
+  task: WorkItemDto;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
+  hoverSlotMins: number | null;
+}
 
 export function DailyView() {
   const {
@@ -33,11 +49,13 @@ export function DailyView() {
     weekTasks,
     yesterdayUnfinished,
     settings,
+    extras,
     dailyCatFilter,
     setSelectedDate,
     setDailyCatFilter,
     quickCapture,
     manualUpdateTask,
+    mutateExtras,
     rolloverYesterday,
     setPomoTaskTitle,
     pushToast,
@@ -45,6 +63,71 @@ export function DailyView() {
 
   const [quickInput, setQuickInput] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [showTimeboxSettings, setShowTimeboxSettings] = useState(false);
+  const [dragState, setDragState] = useState<PointerDragState | null>(null);
+  const [pickSlotMins, setPickSlotMins] = useState<number | null>(null);
+  const [editTimeTaskId, setEditTimeTaskId] = useState<string | null>(null);
+  const [editTimeValue, setEditTimeValue] = useState("09:00");
+  const timeboxRef = useRef<HTMLDivElement | null>(null);
+  const timeboxListRef = useRef<HTMLDivElement | null>(null);
+  const justDraggedRef = useRef(false);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+      document.body.style.userSelect = "";
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pickSlotMins === null && editTimeTaskId === null) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (timeboxRef.current && !timeboxRef.current.contains(e.target as Node)) {
+        setPickSlotMins(null);
+        setEditTimeTaskId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPickSlotMins(null);
+        setEditTimeTaskId(null);
+      }
+    };
+    document.addEventListener("click", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pickSlotMins, editTimeTaskId]);
+
+  const timeboxPrefs = useMemo(
+    () => normalizeTimeboxPrefs(extras.timeboxPrefs),
+    [extras.timeboxPrefs],
+  );
+
+  const updateTimeboxPrefs = (patch: Partial<TimeboxPrefs>) => {
+    mutateExtras((p) => ({
+      ...p,
+      timeboxPrefs: normalizeTimeboxPrefs({
+        ...normalizeTimeboxPrefs(p.timeboxPrefs),
+        ...patch,
+      }),
+    }));
+  };
+
+  const timeboxSlots = useMemo(
+    () => buildTimeboxSlots(timeboxPrefs, dayTasks),
+    [timeboxPrefs, dayTasks],
+  );
+
+  const overlaps = useMemo(() => detectTimeboxOverlaps(dayTasks), [dayTasks]);
+
+  const unboxedTasks = useMemo(
+    () => dayTasks.filter((t) => t.timebox_start_min === null && t.status !== "done"),
+    [dayTasks],
+  );
 
   const todayIso = formatLocalIsoDate(new Date());
 
@@ -93,15 +176,158 @@ export function DailyView() {
     pushToast(`Đã dời ${p4s.length} việc P4 sang Để sau (#someday)`);
   };
 
-  const assignFirstUnboxed = (slotMins: number) => {
-    const target = dayTasks.find((t) => t.timebox_start_min === null && t.status !== "done");
-    if (!target) {
-      pushToast("Tất cả công việc hôm nay đã được xếp khung giờ");
+  // Keo tha / doi cho (Swap) giua cac khung gio Timebox (khoa viec da xong, chay tuan tu tranh race state)
+  const handlePlaceOrSwap = async (draggedId: string, targetSlotMins: number) => {
+    const dragged = dayTasks.find((t) => t.id === draggedId);
+    if (!dragged || dragged.status === "done") return;
+    const clampedTarget = Math.max(0, Math.min(1425, targetSlotMins));
+    const oldStart = dragged.timebox_start_min;
+    if (oldStart === clampedTarget) return;
+
+    const occupant = dayTasks.find(
+      (t) => t.id !== dragged.id && t.timebox_start_min === clampedTarget,
+    );
+    const targetLabel = formatMinsToHHMM(clampedTarget);
+
+    if (occupant && occupant.status === "done") {
+      pushToast(`Khung ${targetLabel} đã hoàn thành — hãy thả vào khung giờ khác`);
       return;
     }
+
+    if (occupant && oldStart !== null) {
+      await manualUpdateTask({ id: dragged.id, timebox_start_min: clampedTarget });
+      await manualUpdateTask({ id: occupant.id, timebox_start_min: oldStart });
+      pushToast(`Đã đổi chỗ ${formatMinsToHHMM(oldStart)} ↔ ${targetLabel}`);
+      return;
+    }
+
+    if (occupant && oldStart === null) {
+      const shifted = Math.min(1425, clampedTarget + Math.max(15, dragged.estimate_minutes ?? 30));
+      await manualUpdateTask({ id: dragged.id, timebox_start_min: clampedTarget });
+      await manualUpdateTask({ id: occupant.id, timebox_start_min: shifted });
+      pushToast(
+        `Đã xếp "${dragged.title}" vào ${targetLabel} và dời "${occupant.title}" xuống ${formatMinsToHHMM(shifted)}`,
+      );
+      return;
+    }
+
+    await manualUpdateTask(
+      { id: dragged.id, timebox_start_min: clampedTarget },
+      oldStart !== null
+        ? `Đã dời "${dragged.title}" sang ${targetLabel}`
+        : `Đã xếp "${dragged.title}" vào ${targetLabel}`,
+    );
+  };
+
+  // Keo tha bang Pointer Events muot 60fps (khong bi WebView2 + Tauri dragDropEnabled chan)
+  const startPointerDrag = (task: WorkItemDto, e: React.PointerEvent<HTMLElement>) => {
+    if (task.status === "done" || e.button !== 0) return;
+    cleanupDragRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let lastHover: number | null = null;
+
+    const findHoverSlot = (cx: number, cy: number): number | null => {
+      const listEl = timeboxListRef.current;
+      if (!listEl) return null;
+      const listRect = listEl.getBoundingClientRect();
+      // Tu cuon muot khi con tro sat mep tren/duoi cua danh sach Truc gio
+      if (cx >= listRect.left - 24 && cx <= listRect.right + 24) {
+        if (cy < listRect.top + 36 && cy >= listRect.top - 24) {
+          listEl.scrollTop -= 12;
+        } else if (cy > listRect.bottom - 36 && cy <= listRect.bottom + 24) {
+          listEl.scrollTop += 12;
+        }
+      }
+      const rows = listEl.querySelectorAll<HTMLElement>("[data-timebox-slot]");
+      for (const row of rows) {
+        const r = row.getBoundingClientRect();
+        if (cy >= r.top && cy <= r.bottom && cx >= r.left - 18 && cx <= r.right + 18) {
+          const val = Number(row.dataset.timeboxSlot);
+          if (Number.isFinite(val)) return val;
+        }
+      }
+      return null;
+    };
+
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey);
+      cleanupDragRef.current = null;
+      document.body.style.userSelect = "";
+      setDragState(null);
+      if (active) {
+        justDraggedRef.current = true;
+        window.setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 160);
+      }
+      if (commit && active && lastHover !== null) {
+        void handlePlaceOrSwap(task.id, lastHover);
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 5) {
+        active = true;
+        document.body.style.userSelect = "none";
+      }
+      if (!active) return;
+      lastHover = findHoverSlot(ev.clientX, ev.clientY);
+      setDragState({
+        task,
+        startX,
+        startY,
+        x: ev.clientX,
+        y: ev.clientY,
+        active: true,
+        hoverSlotMins: lastHover,
+      });
+    };
+
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") finish(false);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey);
+    cleanupDragRef.current = () => finish(false);
+  };
+
+  const handleSmartAutoSchedule = async () => {
+    const placements = planSmartTimebox(dayTasks, timeboxPrefs);
+    if (placements.length === 0) {
+      pushToast(
+        unboxedTasks.length === 0
+          ? "Mọi việc hôm nay đều đã có khung giờ"
+          : `Không đủ khoảng trống trong khung ${formatMinsToHHMM(timeboxPrefs.startHour * 60)}–${formatMinsToHHMM(timeboxPrefs.endHour * 60)}`,
+      );
+      return;
+    }
+    for (const p of placements) {
+      await manualUpdateTask({ id: p.id, timebox_start_min: p.startMin });
+    }
+    pushToast(`Đã tự xếp ${placements.length} việc vào khung giờ trống (chừa nghỉ 15p)`);
+  };
+
+  const saveExactTime = (taskId: string, hhmm: string) => {
+    const mins = parseHHMMToMins(hhmm);
+    if (mins === null) {
+      pushToast("Giờ không hợp lệ (định dạng HH:MM)");
+      return;
+    }
+    setEditTimeTaskId(null);
     void manualUpdateTask(
-      { id: target.id, timebox_start_min: slotMins },
-      `Đã xếp "${target.title}" vào trục giờ`,
+      { id: taskId, timebox_start_min: mins },
+      `Đã đổi giờ sang ${formatMinsToHHMM(mins)}`,
     );
   };
 
@@ -336,11 +562,18 @@ export function DailyView() {
         })}
       </div>
 
-      {/* Danh sach cong viec + Truc gio Timebox */}
+      {/* Danh sach cong viec + Truc gio Timebox linh hoat */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="flex min-w-0 flex-col gap-2.5 lg:col-span-8">
+        <div className="flex min-w-0 flex-col gap-2.5 lg:col-span-7">
           {filteredTasks.length > 0 ? (
-            filteredTasks.map((t) => <TaskCard key={t.id} task={t} />)
+            filteredTasks.map((t) => (
+              <TaskCard
+                key={t.id}
+                task={t}
+                isDragging={dragState?.active === true && dragState.task.id === t.id}
+                onPointerDragStart={startPointerDrag}
+              />
+            ))
           ) : (
             <div className="pf-card py-10 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
               Chưa có công việc nào khớp bộ lọc cho ngày này.
@@ -348,69 +581,452 @@ export function DailyView() {
           )}
         </div>
 
-        <div className="pf-card min-w-0 overflow-hidden p-4 lg:col-span-4">
-          <div className="mb-3 flex items-center gap-1.5 text-sm font-bold">
-            <ClockCircle weight="BoldDuotone" size={16} color="#e09f3e" />
-            Trục giờ Timebox (08:00–19:00)
+        <div ref={timeboxRef} className="pf-card min-w-0 p-4 lg:col-span-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-sm font-bold">
+              <ClockCircle weight="BoldDuotone" size={16} color="#e09f3e" />
+              Trục giờ ({formatMinsToHHMM(timeboxPrefs.startHour * 60)}–
+              {formatMinsToHHMM(timeboxPrefs.endHour * 60)})
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleSmartAutoSchedule()}
+                title="Tự xếp các việc chưa có giờ vào khoảng trống theo MIT → P1 → P4 (chừa nghỉ 15p)"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold"
+                style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
+              >
+                <MagicStick3 weight="BoldDuotone" size={12} color="currentColor" />
+                Tự xếp
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTimeboxSettings((v) => !v)}
+                title="Tùy chỉnh khung giờ hoạt động & bước chia"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold"
+                style={{
+                  backgroundColor: showTimeboxSettings
+                    ? "var(--pf-accent)"
+                    : "var(--pf-sidebar)",
+                  color: showTimeboxSettings ? "var(--pf-accent-fg)" : "var(--pf-text)",
+                }}
+              >
+                <SliderVertical weight="BoldDuotone" size={12} color="currentColor" />
+                Giờ
+              </button>
+            </div>
           </div>
-          <div className="flex min-w-0 flex-col">
-            {TIMEBOX_SLOTS.map((slot) => {
-              const hit = dayTasks.find((t) => t.timebox_start_min === slot.mins);
-              return (
-                <div
-                  key={slot.label}
-                  className="grid grid-cols-[44px_minmax(0,1fr)] items-center gap-2 border-t border-dashed py-1.5 first:border-t-0"
-                  style={{ borderColor: "var(--pf-border)" }}
-                >
-                  <span className="pf-mono text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                    {slot.label}
-                  </span>
-                  {hit ? (
-                    <div
-                      title={`${hit.title} (${hit.estimate_minutes ?? 30}m)`}
-                      className="flex min-w-0 items-center justify-between gap-1.5 overflow-hidden rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+
+          {showTimeboxSettings && (
+            <div
+              className="mb-3 flex flex-col gap-2 rounded-xl p-2.5 text-[11px]"
+              style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+            >
+              <div className="flex flex-wrap gap-1">
+                {TIMEBOX_PRESETS.map((pr) => {
+                  const active =
+                    timeboxPrefs.startHour === pr.prefs.startHour &&
+                    timeboxPrefs.endHour === pr.prefs.endHour;
+                  return (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      onClick={() => updateTimeboxPrefs(pr.prefs)}
+                      className="cursor-pointer rounded-lg px-2 py-1 font-bold"
                       style={{
-                        backgroundColor: "var(--pf-accent-soft)",
-                        borderLeft: "3px solid var(--pf-accent)",
+                        backgroundColor: active ? "var(--pf-accent)" : "var(--pf-card)",
+                        color: active ? "var(--pf-accent-fg)" : "var(--pf-text)",
+                        border: `1px solid ${active ? "var(--pf-accent)" : "var(--pf-border)"}`,
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPomoTaskTitle(hit.title);
-                          pushToast(`Đã ghim "${hit.title}" vào Pomodoro`);
-                        }}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-left"
-                      >
-                        {hit.title}
-                      </button>
-                      <span className="pf-mono flex-none text-[10.5px]">
-                        {hit.estimate_minutes ?? 30}m
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Gỡ ${hit.title} khỏi khung giờ ${slot.label}`}
-                        title="Gỡ khỏi trục giờ"
-                        onClick={() =>
-                          void manualUpdateTask(
-                            { id: hit.id, timebox_start_min: null },
-                            `Đã gỡ "${hit.title}" khỏi khung ${slot.label}`,
-                          )
-                        }
-                        className="flex h-4 w-4 flex-none cursor-pointer items-center justify-center rounded text-xs font-bold opacity-60 hover:bg-black/10 hover:opacity-100"
-                      >
-                        ×
-                      </button>
+                      {pr.label} ({formatMinsToHHMM(pr.prefs.startHour * 60)}–
+                      {formatMinsToHHMM(pr.prefs.endHour * 60)})
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1 font-semibold">
+                  <span style={{ color: "var(--pf-muted)" }}>Từ</span>
+                  <select
+                    value={timeboxPrefs.startHour}
+                    onChange={(e) => {
+                      const startHour = Number(e.target.value);
+                      updateTimeboxPrefs({
+                        startHour,
+                        endHour: Math.max(startHour + 1, timeboxPrefs.endHour),
+                      });
+                    }}
+                    className="pf-mono cursor-pointer rounded-md px-1.5 py-0.5 font-bold outline-none"
+                    style={{
+                      backgroundColor: "var(--pf-card)",
+                      border: "1px solid var(--pf-border)",
+                    }}
+                  >
+                    {START_HOURS.map((h) => (
+                      <option key={h} value={h}>
+                        {formatMinsToHHMM(h * 60)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-1 font-semibold">
+                  <span style={{ color: "var(--pf-muted)" }}>đến</span>
+                  <select
+                    value={timeboxPrefs.endHour}
+                    onChange={(e) => updateTimeboxPrefs({ endHour: Number(e.target.value) })}
+                    className="pf-mono cursor-pointer rounded-md px-1.5 py-0.5 font-bold outline-none"
+                    style={{
+                      backgroundColor: "var(--pf-card)",
+                      border: "1px solid var(--pf-border)",
+                    }}
+                  >
+                    {END_HOURS.filter((h) => h > timeboxPrefs.startHour).map((h) => (
+                      <option key={h} value={h}>
+                        {formatMinsToHHMM(h * 60)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div
+                  className="ml-auto inline-flex rounded-md p-0.5"
+                  style={{
+                    backgroundColor: "var(--pf-sidebar)",
+                    border: "1px solid var(--pf-border)",
+                  }}
+                >
+                  {([60, 30] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => updateTimeboxPrefs({ stepMins: st })}
+                      className="pf-mono cursor-pointer rounded px-1.5 py-0.5 text-[10.5px] font-bold"
+                      style={{
+                        backgroundColor:
+                          timeboxPrefs.stepMins === st ? "var(--pf-card)" : "transparent",
+                        color:
+                          timeboxPrefs.stepMins === st ? "var(--pf-accent)" : "var(--pf-muted)",
+                      }}
+                    >
+                      {st}p
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <p className="mb-2 mt-0 text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
+            Nắm kéo thả tự do để xếp hoặc <b>đổi chỗ</b> • Việc đã xong tự khóa màu xanh
+          </p>
+
+          <div
+            ref={timeboxListRef}
+            className="flex max-h-[560px] min-w-0 flex-col overflow-y-auto pr-0.5"
+          >
+            {timeboxSlots.map((slot) => {
+              const hits = dayTasks.filter((t) => t.timebox_start_min === slot.mins);
+              const isDropActive = dragState?.active === true && dragState.hoverSlotMins === slot.mins;
+              const slotHasDone = hits.some((h) => h.status === "done");
+              const dropBlocked = isDropActive && slotHasDone;
+              const dropHint =
+                dragState?.active && isDropActive
+                  ? dropBlocked
+                    ? "Đã hoàn thành — không đổi chỗ"
+                    : hits.length > 0
+                      ? dragState.task.timebox_start_min !== null
+                        ? `Đổi chỗ ↔ ${slot.label}`
+                        : `Chèn vào ${slot.label}`
+                      : `Thả vào ${slot.label}`
+                  : null;
+              return (
+                <div
+                  key={slot.mins}
+                  data-timebox-slot={slot.mins}
+                  className="relative grid grid-cols-[44px_minmax(0,1fr)] items-start gap-2 rounded-lg border-t border-dashed px-1 py-1.5 transition-all duration-150 first:border-t-0"
+                  style={{
+                    borderColor: dropBlocked
+                      ? "var(--pf-danger)"
+                      : isDropActive
+                        ? "var(--pf-accent)"
+                        : "var(--pf-border)",
+                    backgroundColor: dropBlocked
+                      ? "color-mix(in srgb, var(--pf-danger) 10%, transparent)"
+                      : isDropActive
+                        ? "var(--pf-accent-soft)"
+                        : "transparent",
+                    outline: dropBlocked
+                      ? "1.5px dashed var(--pf-danger)"
+                      : isDropActive
+                        ? "1.5px dashed var(--pf-accent)"
+                        : "none",
+                  }}
+                >
+                  <span
+                    className="pf-mono pt-1 text-[11px]"
+                    style={{
+                      color: slot.isCustom ? "var(--pf-accent)" : "var(--pf-muted)",
+                      fontWeight: slot.isCustom ? 700 : 400,
+                    }}
+                    title={slot.isCustom ? "Mốc giờ lẻ / ngoài khung mặc định" : undefined}
+                  >
+                    {slot.label}
+                  </span>
+
+                  {hits.length > 0 ? (
+                    <div className="flex min-w-0 flex-col gap-1">
+                      {hits.map((hit) => {
+                        const dur = Math.max(15, hit.estimate_minutes ?? 30);
+                        const endLabel = formatMinsToHHMM(slot.mins + dur);
+                        const overlap = overlaps[hit.id];
+                        const isEditingTime = editTimeTaskId === hit.id;
+                        const isDone = hit.status === "done";
+                        const isSelfDragging =
+                          dragState?.active === true && dragState.task.id === hit.id;
+                        return (
+                          <div
+                            key={hit.id}
+                            onPointerDown={(e) => {
+                              if (isDone || isEditingTime) return;
+                              const tgt = e.target as HTMLElement | null;
+                              if (tgt?.closest("input, [data-no-drag]")) return;
+                              startPointerDrag(hit, e);
+                            }}
+                            title={
+                              isDone
+                                ? `${hit.title} (${slot.label}–${endLabel}) — đã hoàn thành`
+                                : `${hit.title} (${slot.label}–${endLabel}, ${formatDurationLabel(dur)}) — nắm kéo để dời hoặc đổi chỗ`
+                            }
+                            className={`flex min-w-0 flex-col gap-1 rounded-lg px-2 py-1.5 text-xs transition-all duration-150 ${isDone ? "cursor-default" : "cursor-grab active:cursor-grabbing"}`}
+                            style={{
+                              opacity: isSelfDragging ? 0.35 : isDone ? 0.85 : 1,
+                              backgroundColor: isDone
+                                ? "color-mix(in srgb, var(--pf-success) 14%, var(--pf-card))"
+                                : overlap
+                                  ? "color-mix(in srgb, var(--pf-danger) 10%, var(--pf-card))"
+                                  : "var(--pf-accent-soft)",
+                              borderLeft: `3px solid ${
+                                isDone
+                                  ? "var(--pf-success)"
+                                  : overlap
+                                    ? "var(--pf-danger)"
+                                    : "var(--pf-accent)"
+                              }`,
+                              outline: isSelfDragging ? "1.5px dashed var(--pf-accent)" : "none",
+                            }}
+                          >
+                            <div className="flex min-w-0 items-center justify-between gap-1.5">
+                              {isDone && (
+                                <CheckCircle
+                                  weight="BoldDuotone"
+                                  size={14}
+                                  color="var(--pf-success)"
+                                />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (justDraggedRef.current) return;
+                                  setPomoTaskTitle(hit.title);
+                                  pushToast(`Đã ghim "${hit.title}" vào Pomodoro`);
+                                }}
+                                className={`min-w-0 flex-1 truncate text-left font-semibold ${isDone ? "cursor-pointer" : "cursor-grab"}`}
+                                style={{
+                                  textDecoration: isDone ? "line-through" : "none",
+                                  color: isDone ? "var(--pf-muted)" : "var(--pf-text)",
+                                }}
+                              >
+                                {hit.title}
+                              </button>
+                              <div className="flex flex-none items-center gap-1" data-no-drag>
+                                {isDone && (
+                                  <span
+                                    className="rounded px-1.5 py-0.5 text-[9.5px] font-bold"
+                                    style={{
+                                      backgroundColor:
+                                        "color-mix(in srgb, var(--pf-success) 20%, transparent)",
+                                      color: "var(--pf-success)",
+                                    }}
+                                  >
+                                    Đã xong
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`Gỡ ${hit.title} khỏi khung giờ ${slot.label}`}
+                                  title="Gỡ khỏi trục giờ"
+                                  onClick={() =>
+                                    void manualUpdateTask(
+                                      { id: hit.id, timebox_start_min: null },
+                                      `Đã gỡ "${hit.title}" khỏi khung ${slot.label}`,
+                                    )
+                                  }
+                                  className="flex h-4 w-4 cursor-pointer items-center justify-center rounded text-xs font-bold opacity-60 hover:bg-black/10 hover:opacity-100"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              {isEditingTime && !isDone ? (
+                                <form
+                                  data-no-drag
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="flex items-center gap-1"
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    saveExactTime(hit.id, editTimeValue);
+                                  }}
+                                >
+                                  <input
+                                    type="time"
+                                    value={editTimeValue}
+                                    onChange={(e) => setEditTimeValue(e.target.value)}
+                                    className="pf-mono rounded px-1 py-0.5 text-[10.5px] font-bold outline-none"
+                                    style={{
+                                      backgroundColor: "var(--pf-card)",
+                                      border: "1px solid var(--pf-accent)",
+                                    }}
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="cursor-pointer rounded px-1.5 py-0.5 font-bold"
+                                    style={{
+                                      backgroundColor: "var(--pf-accent)",
+                                      color: "var(--pf-accent-fg)",
+                                    }}
+                                  >
+                                    Đặt
+                                  </button>
+                                </form>
+                              ) : isDone ? (
+                                <span
+                                  className="pf-mono px-1 py-0.5 font-semibold"
+                                  style={{ color: "var(--pf-success)" }}
+                                >
+                                  {slot.label}–{endLabel} ({formatDurationLabel(dur)})
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-no-drag
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditTimeTaskId(hit.id);
+                                    setEditTimeValue(slot.label);
+                                  }}
+                                  title="Bấm để chọn giờ chính xác (VD: 09:15, 21:45)"
+                                  className="pf-mono cursor-pointer rounded px-1 py-0.5 font-semibold hover:bg-black/5"
+                                  style={{ color: "var(--pf-muted)" }}
+                                >
+                                  {slot.label}–{endLabel} ({formatDurationLabel(dur)})
+                                </button>
+                              )}
+
+                              {!isDone && overlap && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold"
+                                  style={{ color: "var(--pf-danger)" }}
+                                >
+                                  <DangerTriangle weight="BoldDuotone" size={11} color="currentColor" />
+                                  Trùng {formatDurationLabel(overlap.overlapMins)}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void manualUpdateTask(
+                                        { id: hit.id, timebox_start_min: overlap.suggestedStartMin },
+                                        `Đã dời "${hit.title}" sang ${formatMinsToHHMM(overlap.suggestedStartMin)}`,
+                                      )
+                                    }
+                                    className="cursor-pointer rounded px-1 py-0.5 underline hover:bg-black/5"
+                                  >
+                                    Dời → {formatMinsToHHMM(overlap.suggestedStartMin)}
+                                  </button>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {dropHint && (
+                        <div
+                          className="rounded-md px-2 py-0.5 text-[10px] font-bold"
+                          style={{
+                            color: dropBlocked ? "var(--pf-danger)" : "var(--pf-accent)",
+                          }}
+                        >
+                          {dropHint}
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => assignFirstUnboxed(slot.mins)}
-                      className="min-w-0 cursor-pointer truncate text-left text-[11px] opacity-65 hover:opacity-100"
-                      style={{ color: "var(--pf-muted)" }}
-                    >
-                      + Xếp việc vào {slot.label}
-                    </button>
+                    <div className="relative min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPickSlotMins(pickSlotMins === slot.mins ? null : slot.mins);
+                        }}
+                        className="min-w-0 w-full cursor-pointer rounded px-1 py-1 text-left text-[11px] opacity-60 hover:bg-black/5 hover:opacity-100"
+                        style={{
+                          color: isDropActive ? "var(--pf-accent)" : "var(--pf-muted)",
+                          fontWeight: isDropActive ? 700 : 400,
+                          opacity: isDropActive ? 1 : undefined,
+                        }}
+                      >
+                        {dropHint ?? `+ Xếp việc vào ${slot.label}`}
+                      </button>
+
+                      {pickSlotMins === slot.mins && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute left-0 top-7 z-40 flex max-h-[210px] w-[260px] flex-col gap-0.5 overflow-y-auto rounded-xl p-1.5 shadow-xl"
+                          style={{
+                            backgroundColor: "var(--pf-card)",
+                            border: "1.5px solid var(--pf-border)",
+                          }}
+                        >
+                          <div
+                            className="mb-1 border-b px-2 py-1 text-[10px] font-bold"
+                            style={{ color: "var(--pf-muted)", borderColor: "var(--pf-border)" }}
+                          >
+                            Chọn việc xếp vào {slot.label}
+                          </div>
+                          {unboxedTasks.length === 0 ? (
+                            <div
+                              className="px-2 py-2 text-[11px]"
+                              style={{ color: "var(--pf-muted)" }}
+                            >
+                              Tất cả việc hôm nay đã được xếp giờ.
+                            </div>
+                          ) : (
+                            unboxedTasks.map((ut) => (
+                              <button
+                                key={ut.id}
+                                type="button"
+                                onClick={() => {
+                                  setPickSlotMins(null);
+                                  void manualUpdateTask(
+                                    { id: ut.id, timebox_start_min: slot.mins },
+                                    `Đã xếp "${ut.title}" vào ${slot.label}`,
+                                  );
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] font-semibold hover:bg-black/5"
+                              >
+                                <span className="min-w-0 flex-1 truncate">{ut.title}</span>
+                                <span
+                                  className="pf-mono flex-none text-[10px]"
+                                  style={{ color: "var(--pf-muted)" }}
+                                >
+                                  {ut.priority} • {formatDurationLabel(ut.estimate_minutes)}
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -418,6 +1034,26 @@ export function DailyView() {
           </div>
         </div>
       </div>
+
+      {/* The noi (floating ghost) bam muot theo con tro khi keo tha Pointer Events */}
+      {dragState?.active && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed left-0 top-0 z-[9999] flex max-w-[260px] items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold shadow-2xl"
+          style={{
+            transform: `translate3d(${dragState.x + 12}px, ${dragState.y - 18}px, 0) rotate(-1deg)`,
+            backgroundColor: "var(--pf-card)",
+            border: "1.5px solid var(--pf-accent)",
+            color: "var(--pf-text)",
+          }}
+        >
+          <ClockCircle weight="BoldDuotone" size={14} color="var(--pf-accent)" />
+          <span className="truncate">{dragState.task.title}</span>
+          <span className="pf-mono flex-none text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
+            {formatDurationLabel(dragState.task.estimate_minutes)}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

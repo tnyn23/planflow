@@ -20,6 +20,14 @@ import {
 import { I18N_EN, I18N_VI } from "./i18n.ts";
 import { buildIcsCalendar, parseIcsEvents } from "./ics.ts";
 import { formatLunarLabel, solarToLunar } from "./lunar.ts";
+import {
+  buildTimeboxSlots,
+  detectTimeboxOverlaps,
+  formatDurationLabel,
+  formatMinsToHHMM,
+  parseHHMMToMins,
+  planSmartTimebox,
+} from "./timebox.ts";
 
 test("solarToLunar computes exact Vietnamese Tet dates (UTC+7)", () => {
   const tet2025 = solarToLunar(29, 1, 2025, 7);
@@ -214,4 +222,66 @@ test("extractImageUrlFromClipboard handles plain URL, HTML img src, and rejects 
   );
   assert.equal(extractImageUrlFromClipboard("xin chao day la van ban thuong", ""), null);
   assert.equal(extractImageUrlFromClipboard("ftp://example.com/a.png", ""), null);
+});
+
+test("timebox helpers format durations, preserve custom slots, detect overlaps, and smart-plan", () => {
+  assert.equal(formatDurationLabel(45), "45p");
+  assert.equal(formatDurationLabel(60), "1h");
+  assert.equal(formatDurationLabel(90), "1h30");
+  assert.equal(formatDurationLabel(125), "2h05");
+  assert.equal(parseHHMMToMins("09:15"), 555);
+  assert.equal(parseHHMMToMins("25:00"), null);
+  assert.equal(formatMinsToHHMM(555), "09:15");
+
+  const slots = buildTimeboxSlots(
+    { startHour: 8, endHour: 14, stepMins: 60 },
+    [
+      { id: "t1", timebox_start_min: 555, estimate_minutes: 30 }, // 09:15-09:45 (moc le)
+      { id: "t2", timebox_start_min: 600, estimate_minutes: 90 }, // 10:00-11:30 -> an 11:00 trong
+      { id: "t3", timebox_start_min: 690, estimate_minutes: 90 }, // 11:30-13:00 -> an 12:00 trong
+      { id: "t4", timebox_start_min: 1320, estimate_minutes: 30 }, // 22:00 ngoai khung
+    ],
+  );
+  assert.deepEqual(
+    slots.map((s) => s.label),
+    ["08:00", "09:00", "09:15", "10:00", "11:30", "13:00", "22:00"],
+  );
+  assert.equal(slots.find((s) => s.label === "09:15")?.isCustom, true);
+  assert.equal(slots.find((s) => s.label === "22:00")?.isCustom, true);
+
+  // Neu co viec that su bat dau luc 11:00 (trung gio voi 10:00-11:30) thi van giu moc 11:00 de canh bao
+  const slotsWithOverlap = buildTimeboxSlots(
+    { startHour: 10, endHour: 13, stepMins: 60 },
+    [
+      { id: "a", timebox_start_min: 600, estimate_minutes: 90 },
+      { id: "b", timebox_start_min: 660, estimate_minutes: 30 },
+    ],
+  );
+  assert.deepEqual(
+    slotsWithOverlap.map((s) => s.label),
+    ["10:00", "11:00", "12:00"],
+  );
+
+  const overlaps = detectTimeboxOverlaps([
+    { id: "a", timebox_start_min: 540, estimate_minutes: 90 }, // 09:00-10:30
+    { id: "b", timebox_start_min: 600, estimate_minutes: 60 }, // 10:00-11:00 -> trung 30p
+  ]);
+  assert.deepEqual(overlaps.b, { overlapMins: 30, suggestedStartMin: 630 });
+  assert.equal(overlaps.a, undefined);
+
+  const plan = planSmartTimebox(
+    [
+      { id: "busy", status: "todo", is_mit: false, priority: "P2", estimate_minutes: 60, timebox_start_min: 480 }, // 08:00-09:00
+      { id: "p3", status: "todo", is_mit: false, priority: "P3", estimate_minutes: 30, timebox_start_min: null },
+      { id: "mit", status: "todo", is_mit: true, priority: "P2", estimate_minutes: 60, timebox_start_min: null },
+      { id: "p1", status: "todo", is_mit: false, priority: "P1", estimate_minutes: 30, timebox_start_min: null },
+      { id: "done", status: "done", is_mit: true, priority: "P1", estimate_minutes: 30, timebox_start_min: null },
+    ],
+    { startHour: 8, endHour: 13, stepMins: 60 },
+  );
+  assert.deepEqual(plan, [
+    { id: "mit", startMin: 555 }, // 09:15 (nghi 15p sau 09:00)
+    { id: "p1", startMin: 630 }, // 10:30 (nghi 15p sau 10:15)
+    { id: "p3", startMin: 675 }, // 11:15 (nghi 15p sau 11:00)
+  ]);
 });

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle,
   ClockCircle,
-  Flag,
   LockKeyhole,
   MagicStick3,
   Star,
@@ -19,14 +18,21 @@ import {
   TASK_CATEGORIES,
 } from "../../lib/helpers";
 import type { TaskCategory, WorkItemDto } from "../../lib/ipc";
+import {
+  DURATION_QUICK_OPTIONS,
+  formatDurationLabel,
+  formatMinsToHHMM,
+} from "../../lib/timebox";
 import { usePlanFlowStore } from "../../store/usePlanFlowStore";
 
 interface TaskCardProps {
   task: WorkItemDto;
   compact?: boolean;
+  isDragging?: boolean;
+  onPointerDragStart?: (task: WorkItemDto, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-type OpenMenuKind = "category" | "priority" | "milestone" | "tags" | "locks" | "more" | null;
+type OpenMenuKind = "category" | "priority" | "tags" | "locks" | "duration" | "more" | null;
 
 const SIGNAL_HEIGHTS = [4, 7, 10, 12];
 
@@ -48,9 +54,13 @@ function SignalBars({ priority, color }: { priority: string; color: string }) {
   );
 }
 
-export function TaskCard({ task, compact = false }: TaskCardProps) {
+export function TaskCard({
+  task,
+  compact = false,
+  isDragging = false,
+  onPointerDragStart,
+}: TaskCardProps) {
   const {
-    milestones,
     selectedDate,
     reclassifyingTaskId,
     breakingDownTaskId,
@@ -65,6 +75,7 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
 
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
   const [newTag, setNewTag] = useState("");
+  const [customMins, setCustomMins] = useState(String(task.estimate_minutes ?? 30));
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -95,7 +106,6 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
         : task.priority === "P3"
           ? "var(--pf-p3)"
           : "var(--pf-p4)";
-  const ms = milestones.find((m) => m.id === task.milestone_id);
   const isDone = task.status === "done";
 
   // Chi hien khoa cho cac truong AI co the de xuat (an khoa status de tranh roi mat)
@@ -112,11 +122,22 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
     );
   };
 
+  const setExactMinutes = (mins: number) => {
+    const clamped = Math.max(15, Math.min(1440, Math.round(mins)));
+    setCustomMins(String(clamped));
+    setOpenMenu(null);
+    void manualUpdateTask(
+      { id: task.id, estimate_minutes: clamped },
+      `Đã đặt thời lượng dự kiến ${formatDurationLabel(clamped)}`,
+    );
+  };
+
   const stepMinutes = (delta: number) => {
     const next = Math.max(15, Math.min(1440, (task.estimate_minutes ?? 30) + delta));
+    setCustomMins(String(next));
     void manualUpdateTask(
       { id: task.id, estimate_minutes: next },
-      `Đã cập nhật thời lượng ${next}m`,
+      `Đã cập nhật thời lượng ${formatDurationLabel(next)}`,
     );
   };
 
@@ -143,14 +164,6 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
     );
   };
 
-  const selectMilestone = (msId: string | null) => {
-    setOpenMenu(null);
-    void manualUpdateTask(
-      { id: task.id, milestone_id: msId },
-      msId ? "Đã gắn vào Mốc quan trọng" : "Đã bỏ gắn Mốc",
-    );
-  };
-
   const toggleTag = (tag: string) => {
     const next = task.tags.includes(tag)
       ? task.tags.filter((x) => x !== tag)
@@ -167,11 +180,26 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
     setNewTag("");
   };
 
+  const canDrag = !compact && !isDone && Boolean(onPointerDragStart);
+
   return (
     <div
       ref={cardRef}
-      className="pf-card group relative flex items-center justify-between gap-3 px-3.5 py-2.5"
-      style={{ opacity: isDone ? 0.62 : 1 }}
+      onPointerDown={(e) => {
+        if (!canDrag || e.button !== 0 || !onPointerDragStart) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("button, input, select, a, [data-no-drag]")) return;
+        onPointerDragStart(task, e);
+      }}
+      className={`pf-card group relative flex items-center justify-between gap-3 px-3.5 py-2.5 transition-all ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
+      style={{
+        opacity: isDragging ? 0.35 : isDone ? 0.72 : 1,
+        borderLeft: isDone ? "3px solid var(--pf-success)" : undefined,
+        backgroundColor: isDone
+          ? "color-mix(in srgb, var(--pf-success) 6%, var(--pf-card))"
+          : undefined,
+        outline: isDragging ? "1.5px dashed var(--pf-accent)" : "none",
+      }}
     >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         {/* Vong trang thai Plane Ring */}
@@ -336,6 +364,18 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
               </span>
             )}
 
+            {/* Hien moc gio Timebox neu viec da duoc xep lich */}
+            {task.timebox_start_min !== null && (
+              <span
+                className="pf-mono inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10.5px] font-semibold"
+                style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-text)" }}
+                title="Giờ đã xếp trên Trục giờ Timebox"
+              >
+                <ClockCircle weight="BoldDuotone" size={10} color="var(--pf-accent)" />
+                {formatMinsToHHMM(task.timebox_start_min)}
+              </span>
+            )}
+
             {/* Hien nguoi dang cho phan hoi neu la viec Uy thac */}
             {task.waiting_for_person && (
               <span
@@ -347,32 +387,6 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
               >
                 Chờ {task.waiting_for_person}
               </span>
-            )}
-
-            {/* Chi hien Moc khi da gan (bam de doi/go nhanh) */}
-            {ms && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpenMenu(openMenu === "milestone" ? null : "milestone");
-                  }}
-                  className="inline-flex max-w-[130px] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors hover:bg-black/5"
-                  style={{ color: "var(--pf-muted)" }}
-                  title={`Mốc: ${ms.title}`}
-                >
-                  <Flag weight="BoldDuotone" size={11} color={ms.color_hex} />
-                  <span className="truncate">{ms.title}</span>
-                </button>
-                {openMenu === "milestone" && (
-                  <MilestoneMenu
-                    milestones={milestones}
-                    currentId={task.milestone_id}
-                    onSelect={selectMilestone}
-                  />
-                )}
-              </div>
             )}
 
             {/* Hien toi da 1 #the + (+N) de khong roi mat; bam mo popover chon nhieu the */}
@@ -461,32 +475,119 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
         </div>
       </div>
 
-      {/* Cum thao tac gon ben phai: Thoi luong + Sao MIT + Nut Tuy chon (...) */}
+      {/* Cum thao tac gon ben phai: Chip thoi luong du kien + Sao MIT + Nut Tuy chon (...) */}
       {!compact && (
         <div className="relative flex flex-none items-center gap-1">
-          <div
-            className="pf-mono inline-flex items-center rounded-lg px-1 py-0.5 text-[11px] font-semibold"
-            style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
-          >
+          <div className="relative">
             <button
               type="button"
-              onClick={() => stepMinutes(-15)}
-              title="Giảm 15 phút"
-              className="h-5 w-4 cursor-pointer rounded text-xs font-bold opacity-55 hover:opacity-100"
+              onClick={(e) => {
+                e.stopPropagation();
+                setCustomMins(String(task.estimate_minutes ?? 30));
+                setOpenMenu(openMenu === "duration" ? null : "duration");
+              }}
+              title="Thời lượng dự kiến (tính vào tải ngày & giờ kết thúc trên Trục giờ) — bấm để đổi"
+              className="pf-mono inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-bold transition-colors hover:brightness-95"
+              style={{
+                backgroundColor:
+                  openMenu === "duration" ? "var(--pf-accent-soft)" : "var(--pf-sidebar)",
+                color: openMenu === "duration" ? "var(--pf-accent)" : "var(--pf-text)",
+              }}
             >
-              -
+              <ClockCircle
+                weight="BoldDuotone"
+                size={12}
+                color={openMenu === "duration" ? "var(--pf-accent)" : "var(--pf-muted)"}
+              />
+              {formatDurationLabel(task.estimate_minutes)}
             </button>
-            <span className="px-1" style={{ color: "var(--pf-text)" }}>
-              {task.estimate_minutes ?? 30}m
-            </span>
-            <button
-              type="button"
-              onClick={() => stepMinutes(15)}
-              title="Tăng 15 phút"
-              className="h-5 w-4 cursor-pointer rounded text-xs font-bold opacity-55 hover:opacity-100"
-            >
-              +
-            </button>
+            {openMenu === "duration" && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-8 z-40 flex w-[238px] flex-col gap-2 rounded-xl p-2.5 shadow-xl"
+                style={{
+                  backgroundColor: "var(--pf-card)",
+                  border: "1.5px solid var(--pf-border)",
+                }}
+              >
+                <div className="border-b pb-1.5" style={{ borderColor: "var(--pf-border)" }}>
+                  <div className="text-[11px] font-bold">Thời lượng dự kiến</div>
+                  <div className="text-[10px]" style={{ color: "var(--pf-muted)" }}>
+                    Tính vào tải ngày & khung giờ trên Trục giờ
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {DURATION_QUICK_OPTIONS.map((m) => {
+                    const active = (task.estimate_minutes ?? 30) === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setExactMinutes(m)}
+                        className="pf-mono cursor-pointer rounded-lg px-1.5 py-1 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: active ? "var(--pf-accent)" : "var(--pf-bg)",
+                          color: active ? "var(--pf-accent-fg)" : "var(--pf-text)",
+                          border: `1px solid ${active ? "var(--pf-accent)" : "var(--pf-border)"}`,
+                        }}
+                      >
+                        {formatDurationLabel(m)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => stepMinutes(-15)}
+                    className="pf-mono cursor-pointer rounded-lg px-2 py-1 text-[11px] font-bold"
+                    style={{ backgroundColor: "var(--pf-sidebar)" }}
+                  >
+                    -15p
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepMinutes(15)}
+                    className="pf-mono cursor-pointer rounded-lg px-2 py-1 text-[11px] font-bold"
+                    style={{ backgroundColor: "var(--pf-sidebar)" }}
+                  >
+                    +15p
+                  </button>
+                  <form
+                    className="flex min-w-0 flex-1 gap-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const val = Number(customMins);
+                      if (Number.isFinite(val) && val > 0) setExactMinutes(val);
+                    }}
+                  >
+                    <input
+                      type="number"
+                      min={15}
+                      max={1440}
+                      step={5}
+                      value={customMins}
+                      onChange={(e) => setCustomMins(e.target.value)}
+                      className="pf-mono min-w-0 flex-1 rounded-lg px-1.5 py-1 text-center text-[11px] font-bold outline-none"
+                      style={{
+                        backgroundColor: "var(--pf-bg)",
+                        border: "1px solid var(--pf-border)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold"
+                      style={{
+                        backgroundColor: "var(--pf-accent)",
+                        color: "var(--pf-accent-fg)",
+                      }}
+                    >
+                      Lưu
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
           </div>
 
           <button
@@ -570,18 +671,6 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setOpenMenu("milestone");
-                  }}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold hover:bg-black/5"
-                >
-                  <Flag weight="BoldDuotone" size={14} color={ms ? ms.color_hex : "#8e8679"} />
-                  {ms ? "Đổi / Gỡ Mốc quan trọng" : "Gắn vào Mốc quan trọng"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
                     setOpenMenu("tags");
                   }}
                   className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold hover:bg-black/5"
@@ -646,17 +735,7 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
             </div>
           )}
 
-          {/* Khi mo Moc hoac The tu menu (...) ma the chua co Moc/#The ben trai */}
-          {!ms && openMenu === "milestone" && (
-            <div className="absolute right-0 top-8 z-40">
-              <MilestoneMenu
-                milestones={milestones}
-                currentId={task.milestone_id}
-                onSelect={selectMilestone}
-                inline
-              />
-            </div>
-          )}
+          {/* Khi mo The tu menu (...) ma the chua co #The ben trai */}
           {!primaryTag && openMenu === "tags" && (
             <div className="absolute right-0 top-8 z-40">
               <TagPopover
@@ -671,60 +750,6 @@ export function TaskCard({ task, compact = false }: TaskCardProps) {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function MilestoneMenu({
-  milestones,
-  currentId,
-  onSelect,
-  inline = false,
-}: {
-  milestones: { id: string; title: string; color_hex: string }[];
-  currentId: string | null;
-  onSelect: (id: string | null) => void;
-  inline?: boolean;
-}) {
-  return (
-    <div
-      className={`${inline ? "" : "absolute left-0 top-6 z-40"} flex min-w-[215px] flex-col gap-0.5 rounded-xl p-1.5 shadow-xl`}
-      style={{
-        backgroundColor: "var(--pf-card)",
-        border: "1.5px solid var(--pf-border)",
-      }}
-    >
-      <div
-        className="mb-1 border-b px-2 py-1 text-[10px] font-bold"
-        style={{ color: "var(--pf-muted)", borderColor: "var(--pf-border)" }}
-      >
-        Gắn vào Mốc quan trọng
-      </div>
-      {milestones.map((m) => (
-        <button
-          key={m.id}
-          type="button"
-          onClick={() => onSelect(m.id)}
-          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold"
-          style={{
-            backgroundColor: currentId === m.id ? "var(--pf-accent-soft)" : "transparent",
-            color: currentId === m.id ? "var(--pf-accent)" : "var(--pf-text)",
-          }}
-        >
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Flag weight="BoldDuotone" size={13} color={m.color_hex} />
-            <span className="truncate">{m.title}</span>
-          </span>
-        </button>
-      ))}
-      <button
-        type="button"
-        onClick={() => onSelect(null)}
-        className="mt-1 border-t px-2 py-1.5 text-left text-xs font-semibold"
-        style={{ color: "var(--pf-muted)", borderColor: "var(--pf-border)" }}
-      >
-        Bỏ gắn mốc
-      </button>
     </div>
   );
 }

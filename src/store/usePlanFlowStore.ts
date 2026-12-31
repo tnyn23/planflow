@@ -8,6 +8,7 @@ import {
   PaperThemeId,
   playCrispPop,
 } from "../lib/helpers";
+import type { TimeboxPrefs } from "../lib/timebox";
 import {
   AiConfigDto,
   AiConnectionTestDto,
@@ -110,6 +111,7 @@ export interface WorkspaceExtras {
   tokensUsed: number;
   radar: Record<string, number>;
   aiChat: { role: "ai" | "user"; text: string }[];
+  timeboxPrefs?: TimeboxPrefs;
 }
 
 export function formatLocalIsoDate(d: Date): string {
@@ -360,7 +362,7 @@ interface PlanFlowState {
   refreshAll: () => Promise<void>;
   reloadExtras: () => Promise<void>;
   refreshAiMeta: () => Promise<void>;
-  quickCapture: (rawInput: string, quadrant?: string) => Promise<void>;
+  quickCapture: (rawInput: string, quadrant?: string, plannedDateOverride?: string | null) => Promise<void>;
   manualUpdateTask: (req: ManualUpdateTaskRequest, toastMsg?: string) => Promise<void>;
   unlockTaskField: (id: string, field: string) => Promise<void>;
   reclassifyTask: (id: string) => Promise<void>;
@@ -627,11 +629,16 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
   },
 
-  quickCapture: async (rawInput, quadrant) => {
+  quickCapture: async (rawInput, quadrant, plannedDateOverride) => {
     const trimmed = rawInput.trim();
     if (!trimmed) return;
     const autoClassify = get().settings.auto_classify_on_add;
-    const date = get().selectedDate;
+    const targetDate =
+      plannedDateOverride !== undefined
+        ? plannedDateOverride
+        : quadrant === "someday"
+          ? null
+          : get().selectedDate;
 
     if (!isTauriRuntime()) {
       const newTask: WorkItemDto = {
@@ -646,7 +653,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
         quadrant: (quadrant as WorkItemDto["quadrant"]) ?? "schedule",
         is_mit: false,
         estimate_minutes: 45,
-        planned_date: quadrant === "someday" ? null : date,
+        planned_date: targetDate,
         timebox_start_min: null,
         waiting_for_person: null,
         waiting_since_utc: null,
@@ -675,7 +682,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     try {
       const created = await ipc.tasksQuickCapture({
         raw_input: trimmed,
-        planned_date: date,
+        planned_date: targetDate,
         default_quadrant: quadrant ?? null,
         auto_classify: autoClassify,
       });
