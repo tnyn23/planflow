@@ -1,18 +1,17 @@
-// Man hinh Dashboard Buong lai dau ngay (D2): 4 KPI, 3 MIT, Card Stack Moc 3D (A3), Radar 5 mang (LF1) & Mood Picker
+// Man hinh Dashboard Buong lai dau ngay (D2): 4 KPI, 3 MIT, Card Stack Su kien 3D (A3), Radar 5 mang (LF1) & Mood Picker
 import { useState } from "react";
 
-import { Flag, Star, Widget2 } from "../../components/icons/SolarIcons";
+import { Calendar, Star, Widget2 } from "../../components/icons/SolarIcons";
 import { MoodReactionPicker } from "../../components/uiverse/MoodReactionPicker";
-import { MILESTONE_KIND_META } from "../../lib/helpers";
+import { describeCountdown } from "../../lib/helpers";
 import { tr } from "../../lib/i18n";
-import { usePlanFlowStore } from "../../store/usePlanFlowStore";
+import { formatLocalIsoDate, usePlanFlowStore } from "../../store/usePlanFlowStore";
 import { TaskCard } from "../daily/TaskCard";
 
 export function DashboardView() {
   const {
     dayTasks,
     weekTasks,
-    milestones,
     latestReview,
     settings,
     extras,
@@ -21,6 +20,11 @@ export function DashboardView() {
   } = usePlanFlowStore();
 
   const [stackIdx, setStackIdx] = useState(0);
+
+  const todayIso = formatLocalIsoDate(new Date());
+  const upcomingMarkers = [...extras.calMarkers]
+    .filter((mk) => mk.date >= todayIso)
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || ""));
 
   const mits = dayTasks.filter((t) => t.is_mit);
   const doneCount = weekTasks.filter((t) => t.status === "done").length;
@@ -103,7 +107,7 @@ export function DashboardView() {
             {tr(settings.language, "dash.milestones")}
           </div>
           <div className="pf-mono mt-1 text-2xl font-bold" style={{ color: "var(--pf-p1)" }}>
-            {milestones.length} mốc
+            {upcomingMarkers.length} sự kiện
           </div>
         </div>
       </div>
@@ -140,78 +144,91 @@ export function DashboardView() {
           />
         </div>
 
-        {/* Cot phai: Card Stack Moc 3D (A3) + Radar 5 Mang (LF1) */}
+        {/* Cot phai: Card Stack Su kien 3D (A3) + Radar 5 Mang (LF1) */}
         <div className="flex flex-col gap-4">
           <div className="pf-card p-4">
             <div className="mb-3 flex items-center justify-between">
               <span className="flex items-center gap-2 text-sm font-bold">
-                <Flag weight="BoldDuotone" size={17} color="#e05a5a" />
-                Các Mốc Sắp Tới
+                <Calendar weight="BoldDuotone" size={17} color="#d98a3c" />
+                {tr(settings.language, "dash.upcomingMilestones")}
               </span>
               <span className="pf-mono text-xs" style={{ color: "var(--pf-muted)" }}>
-                {milestones.length ? `${(stackIdx % milestones.length) + 1}/${milestones.length}` : "0/0"}
+                {upcomingMarkers.length
+                  ? `${(stackIdx % upcomingMarkers.length) + 1}/${upcomingMarkers.length}`
+                  : "0/0"}
               </span>
             </div>
 
-            {milestones.length > 0 ? (
+            {upcomingMarkers.length > 0 ? (
               <div
                 role="button"
                 tabIndex={0}
-                onClick={() => setStackIdx((i) => (i + 1) % milestones.length)}
+                onClick={() => setStackIdx((i) => (i + 1) % upcomingMarkers.length)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setStackIdx((i) => (i + 1) % milestones.length);
+                    setStackIdx((i) => (i + 1) % upcomingMarkers.length);
                   }
                 }}
-                title="Bấm để lật sang Mốc tiếp theo"
-                className="relative h-[156px] cursor-pointer select-none"
+                title="Bấm để lật sang sự kiện tiếp theo"
+                className="relative h-[148px] cursor-pointer select-none"
               >
-                {milestones.map((m, idx) => {
-                  const rel = (idx - (stackIdx % milestones.length) + milestones.length) % milestones.length;
+                {upcomingMarkers.map((mk, idx) => {
+                  const rel =
+                    (idx - (stackIdx % upcomingMarkers.length) + upcomingMarkers.length) %
+                    upcomingMarkers.length;
                   const vis = rel < 3;
+                  const cd = describeCountdown(mk.date, todayIso, "active", 0);
                   return (
                     <div
-                      key={m.id}
+                      key={mk.id}
                       className="pf-card absolute inset-0 flex flex-col justify-between p-4 transition-all duration-300"
                       style={{
                         zIndex: 10 - rel,
                         transform: `translateY(${rel * 10}px) scale(${1 - rel * 0.04})`,
                         opacity: vis ? 1 - rel * 0.22 : 0,
                         pointerEvents: rel === 0 ? "auto" : "none",
+                        borderLeft: `4px solid ${mk.color}`,
                       }}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span
                           className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
-                          style={{ backgroundColor: "var(--pf-sidebar)", color: m.color_hex }}
+                          style={{
+                            backgroundColor: `color-mix(in srgb, ${mk.color} 15%, transparent)`,
+                            color: mk.color,
+                          }}
                         >
-                          <Flag weight="BoldDuotone" size={13} color={m.color_hex} />
-                          {MILESTONE_KIND_META[m.kind]?.label ?? m.kind}
+                          {mk.category}
                         </span>
-                        <span className="pf-mono text-xs font-bold" style={{ color: m.color_hex }}>
-                          {m.progress_pct}%
+                        <span
+                          className="pf-mono text-xs font-bold"
+                          style={{
+                            color:
+                              cd.tone === "danger"
+                                ? "var(--pf-danger)"
+                                : cd.tone === "warn"
+                                  ? "var(--pf-p2)"
+                                  : "var(--pf-muted)",
+                          }}
+                        >
+                          {cd.text}
                         </span>
                       </div>
                       <div>
-                        <div className="text-[15px] font-bold">{m.title}</div>
+                        <div className="truncate text-[15px] font-bold">{mk.title}</div>
                         <div className="pf-mono mt-0.5 text-xs" style={{ color: "var(--pf-muted)" }}>
-                          Đích: {m.target_date} • {m.completed_tasks}/{m.total_tasks} việc
+                          {mk.date}
+                          {mk.time ? ` • ${mk.time}` : ""}
                         </div>
+                        {mk.note && (
+                          <div className="mt-1 truncate text-[11.5px]" style={{ color: "var(--pf-muted)" }}>
+                            {mk.note}
+                          </div>
+                        )}
                       </div>
-                      <div>
-                        <div
-                          className="h-1.5 overflow-hidden rounded-full"
-                          style={{ backgroundColor: "var(--pf-sidebar)" }}
-                        >
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${m.progress_pct}%`, backgroundColor: m.color_hex }}
-                          />
-                        </div>
-                        <div className="mt-1.5 text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                          Bấm vào thẻ để lật sang Mốc tiếp theo
-                        </div>
+                      <div className="text-[11px]" style={{ color: "var(--pf-muted)" }}>
+                        Bấm vào thẻ để lật sang sự kiện tiếp theo
                       </div>
                     </div>
                   );
@@ -219,7 +236,7 @@ export function DashboardView() {
               </div>
             ) : (
               <div className="py-8 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
-                Chưa có Mốc quan trọng nào.
+                Chưa có sự kiện sắp tới — mở <b>Lịch</b> và bấm <b>+ Thêm đánh dấu</b>.
               </div>
             )}
           </div>
