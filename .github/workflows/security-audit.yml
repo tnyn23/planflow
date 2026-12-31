@@ -62,13 +62,19 @@ jobs:
 
       - name: Ensure Cargo.lock exists
         if: steps.detect.outputs.exists == 'true'
-        run: cargo generate-lockfile
+        shell: bash
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+          fi
+
+      - name: Install cargo-audit
+        if: steps.detect.outputs.exists == 'true'
+        uses: taiki-e/install-action@cargo-audit
 
       - name: Audit Rust crates (RustSec)
         if: steps.detect.outputs.exists == 'true'
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo audit
 
   npm-audit:
     name: npm High-Severity Audit
