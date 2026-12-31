@@ -12,3 +12,4 @@ Lưu biên bản cho các đợt thay đổi quan trọng về schema, hợp đ�
 - [2026-12-31-v0.4-complete-desktop-and-verification.md](./2026-12-31-v0.4-complete-desktop-and-verification.md)
 - [2026-12-31-v0.5-streamlined-nav-quick-capture-notifications.md](./2026-12-31-v0.5-streamlined-nav-quick-capture-notifications.md)
 - [2026-12-31-v0.6-document-converter-and-ai-doc-reader.md](./2026-12-31-v0.6-document-converter-and-ai-doc-reader.md)
+- [2027-01-01-v0.6.1-smart-flexible-timebox.md](./2027-01-01-v0.6.1-smart-flexible-timebox.md)
