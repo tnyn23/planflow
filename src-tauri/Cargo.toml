@@ -12,9 +12,18 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { workspace = true }
 
 [dependencies]
+base64 = { workspace = true }
+calamine = { workspace = true }
+device_query = { workspace = true }
+image = { workspace = true }
+rust_xlsxwriter = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tauri = { workspace = true }
+tauri-plugin-global-shortcut = { workspace = true }
+tauri-plugin-notification = { workspace = true }
+ureq = { workspace = true }
+zip = { workspace = true }
 
 planflow-ai-review-application = { workspace = true }
 planflow-ai-review-infrastructure = { workspace = true }

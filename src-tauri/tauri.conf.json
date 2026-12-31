@@ -20,6 +20,33 @@
         "minHeight": 640,
         "resizable": true,
         "center": true
+      },
+      {
+        "label": "quick-capture",
+        "title": "PlanFlow — Ghi nhanh",
+        "url": "index.html?mode=quick-capture",
+        "width": 560,
+        "height": 215,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "center": true,
+        "visible": false
+      },
+      {
+        "label": "donut-overlay",
+        "title": "PlanFlow Donut",
+        "url": "index.html?mode=donut",
+        "width": 340,
+        "height": 340,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false
       }
     ],
     "security": {

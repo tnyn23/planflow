@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 
 use planflow_ai_review_application::{
     AiAudioTranscribeDto, AiChatReplyDto, AiChatTurn, AiConnectionTestDto, AiLearningExampleDto,
-    AiMilestonePlanDto, AiNoteRewriteDto, AiReclassifyResultDto, AiReviewDto, AiTokenUsageDto,
-    CreateLearningExampleRequest,
+    AiMilestonePlanDto, AiNoteRewriteDto, AiReclassifyResultDto, AiReviewDto, AiTaskBreakdownDto,
+    AiTokenUsageDto, CreateLearningExampleRequest,
 };
 use planflow_building_blocks_domain::DomainError;
 use planflow_milestones_application::{
@@ -19,8 +20,20 @@ use planflow_tasks_application::{
     ManualUpdateTaskRequest, QuickCaptureRequest, RolloverResultDto, WorkItemDto,
 };
 
+use crate::backup::{self, BackupSnapshotInfo, ImportBackupResult};
+use crate::converter::{
+    self, ConvertFileRequest, ConvertFileResultDto, ConverterEnginesDto, ExtractedDocumentDto,
+    FetchedImageDto,
+};
+use crate::reminders::{self, DesktopPrefs};
 use crate::seed::{self, SeedStarterResult};
 use crate::state::AppState;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TrashListDto {
+    pub tasks: Vec<WorkItemDto>,
+    pub milestones: Vec<MilestoneDto>,
+}
 
 // Chuan tra loi thong nhat qua Tauri IPC anh xa 1-1 tu DomainError
 #[derive(Debug, Clone, Serialize)]
@@ -409,4 +422,318 @@ pub fn ai_delete_learning_example(state: State<'_, AppState>, id: String) -> Cmd
         .ai_review
         .delete_learning_example(&id)
         .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn ai_break_down_task(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<AiTaskBreakdownDto> {
+    let ai = Arc::clone(&state.ai_review);
+    tauri::async_runtime::spawn_blocking(move || ai.break_down_task(&id))
+        .await
+        .map_err(|err| ApiError {
+            code: "AI_TASK_JOIN".to_string(),
+            message: format!("AI worker error: {err}"),
+            kind: "unexpected".to_string(),
+        })?
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn trash_list(state: State<'_, AppState>) -> CmdResult<TrashListDto> {
+    let tasks = state.tasks.list_deleted().map_err(ApiError::from)?;
+    let milestones = state
+        .milestones
+        .list_deleted_milestones()
+        .map_err(ApiError::from)?;
+    Ok(TrashListDto { tasks, milestones })
+}
+
+#[tauri::command]
+pub fn trash_restore_task(state: State<'_, AppState>, id: String) -> CmdResult<WorkItemDto> {
+    state
+        .tasks
+        .restore_soft_deleted(&id)
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn trash_purge_task(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state.tasks.purge_deleted(&id).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn trash_restore_milestone(state: State<'_, AppState>, id: String) -> CmdResult<MilestoneDto> {
+    state
+        .milestones
+        .restore_milestone(&id)
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn trash_purge_milestone(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    state
+        .milestones
+        .purge_milestone(&id)
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn backup_list_snapshots(state: State<'_, AppState>) -> CmdResult<Vec<BackupSnapshotInfo>> {
+    backup::list_snapshots(&state.backup_dir).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn backup_create_snapshot_now(state: State<'_, AppState>) -> CmdResult<BackupSnapshotInfo> {
+    backup::create_snapshot_now(&state.db, &state.backup_dir, &backup::now_vn_stamp())
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn backup_import_json(
+    state: State<'_, AppState>,
+    payload_json: String,
+) -> CmdResult<ImportBackupResult> {
+    backup::import_backup_json(&state, &payload_json).map_err(ApiError::from)
+}
+
+// Kiem tra URL chi cho phep giao thuc http/https va loai bo ky tu dieu khien/nguy hiem
+fn validate_external_url(raw: &str) -> Result<String, ApiError> {
+    let clean = raw.trim();
+    if clean.is_empty() || clean.len() > 2048 {
+        return Err(ApiError {
+            code: "INVALID_URL".to_string(),
+            message: "Lien ket rong hoac vuot qua gioi han 2048 ky tu.".to_string(),
+            kind: "validation".to_string(),
+        });
+    }
+
+    let lower = clean.to_ascii_lowercase();
+    let scheme_len = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return Err(ApiError {
+            code: "INVALID_URL_SCHEME".to_string(),
+            message: "Chi ho tro mo lien ket http:// hoac https://.".to_string(),
+            kind: "validation".to_string(),
+        });
+    };
+
+    if clean.len() <= scheme_len {
+        return Err(ApiError {
+            code: "INVALID_URL".to_string(),
+            message: "Lien ket thieu ten mien.".to_string(),
+            kind: "validation".to_string(),
+        });
+    }
+
+    if clean.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\')
+    }) {
+        return Err(ApiError {
+            code: "INVALID_URL_CHARS".to_string(),
+            message: "Lien ket chua khoang trang hoac ky tu khong hop le.".to_string(),
+            kind: "validation".to_string(),
+        });
+    }
+
+    Ok(clean.to_string())
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> CmdResult<()> {
+    let clean = validate_external_url(&url)?;
+
+    // Goi thang trinh xu ly URL cua he dieu hanh, khong qua shell de tranh injection
+    #[cfg(target_os = "windows")]
+    let spawn_res = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", &clean])
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let spawn_res = std::process::Command::new("open").arg(&clean).spawn();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let spawn_res = std::process::Command::new("xdg-open").arg(&clean).spawn();
+
+    spawn_res.map(|_| ()).map_err(|err| ApiError {
+        code: "OPEN_URL_FAILED".to_string(),
+        message: format!("Khong mo duoc trinh duyet mac dinh: {err}"),
+        kind: "unexpected".to_string(),
+    })
+}
+
+#[tauri::command]
+pub fn desktop_get_prefs(state: State<'_, AppState>) -> CmdResult<DesktopPrefs> {
+    Ok(reminders::load_desktop_prefs(&state))
+}
+
+#[tauri::command]
+pub fn desktop_save_prefs(
+    state: State<'_, AppState>,
+    prefs: DesktopPrefs,
+) -> CmdResult<DesktopPrefs> {
+    reminders::save_desktop_prefs(&state, prefs).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn desktop_send_test_notification(app: tauri::AppHandle) -> CmdResult<()> {
+    app.notification()
+        .builder()
+        .title("PlanFlow — Thử nghiệm thông báo")
+        .body("Thông báo nhắc việc Timebox và Hạn chót trên Windows đang hoạt động bình thường.")
+        .show()
+        .map_err(|err| ApiError {
+            code: "NOTIFICATION_FAILED".to_string(),
+            message: format!("Khong gui duoc thong bao Windows: {err}"),
+            kind: "unexpected".to_string(),
+        })
+}
+
+#[tauri::command]
+pub fn quick_capture_hide(app: tauri::AppHandle) -> CmdResult<()> {
+    if let Some(win) = app.get_webview_window("quick-capture") {
+        win.hide().map_err(|err| ApiError {
+            code: "WINDOW_HIDE_FAILED".to_string(),
+            message: format!("Khong an duoc cua so ghi nhanh: {err}"),
+            kind: "unexpected".to_string(),
+        })?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn quick_capture_notify_saved(app: tauri::AppHandle) -> CmdResult<()> {
+    app.emit("planflow:data-updated", ())
+        .map_err(|err| ApiError {
+            code: "EVENT_EMIT_FAILED".to_string(),
+            message: format!("Khong dong bo duoc su kien luu du lieu: {err}"),
+            kind: "unexpected".to_string(),
+        })
+}
+
+#[tauri::command]
+pub fn converter_get_engines() -> ConverterEnginesDto {
+    converter::detect_engines()
+}
+
+#[tauri::command]
+pub async fn converter_convert_file(
+    request: ConvertFileRequest,
+) -> CmdResult<ConvertFileResultDto> {
+    tauri::async_runtime::spawn_blocking(move || converter::convert_file(request))
+        .await
+        .map_err(|err| ApiError {
+            code: "CONVERTER_TASK_JOIN".to_string(),
+            message: format!("Converter worker error: {err}"),
+            kind: "unexpected".to_string(),
+        })?
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn converter_extract_document(
+    file_name: String,
+    base64_data: String,
+) -> CmdResult<ExtractedDocumentDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        converter::extract_document_text(&file_name, &base64_data)
+    })
+    .await
+    .map_err(|err| ApiError {
+        code: "CONVERTER_EXTRACT_JOIN".to_string(),
+        message: format!("Extract worker error: {err}"),
+        kind: "unexpected".to_string(),
+    })?
+    .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn converter_export_note_docx(
+    title: String,
+    plain_text: String,
+) -> CmdResult<ConvertFileResultDto> {
+    converter::export_note_to_docx(&title, &plain_text).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn converter_export_tasks_xlsx(
+    title: String,
+    rows: Vec<Vec<String>>,
+) -> CmdResult<ConvertFileResultDto> {
+    converter::export_tasks_to_xlsx(&title, &rows).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn converter_fetch_url_image(url: String) -> CmdResult<FetchedImageDto> {
+    tauri::async_runtime::spawn_blocking(move || converter::fetch_image_from_url(&url))
+        .await
+        .map_err(|err| ApiError {
+            code: "CONVERTER_FETCH_JOIN".to_string(),
+            message: format!("Fetch worker error: {err}"),
+            kind: "unexpected".to_string(),
+        })?
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn converter_open_in_explorer(path: String) -> CmdResult<()> {
+    converter::open_path_in_explorer(&path).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn donut_hide(app: tauri::AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    state
+        .donut_busy
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    if let Some(win) = app.get_webview_window("donut-overlay") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn donut_set_busy(state: State<'_, AppState>, busy: bool) -> CmdResult<()> {
+    state
+        .donut_busy
+        .store(busy, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_external_url;
+
+    #[test]
+    fn validates_http_and_https_urls() {
+        assert_eq!(
+            validate_external_url(" https://example.com/path?a=1#b ").ok(),
+            Some("https://example.com/path?a=1#b".to_string())
+        );
+        assert_eq!(
+            validate_external_url("HTTP://docs.rs/tauri").ok(),
+            Some("HTTP://docs.rs/tauri".to_string())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_unsafe_urls() {
+        assert!(validate_external_url("").is_err());
+        assert!(validate_external_url("https://").is_err());
+        assert!(validate_external_url("javascript:alert(1)").is_err());
+        assert!(validate_external_url("file:///C:/Windows/win.ini").is_err());
+        assert!(validate_external_url("ftp://example.com").is_err());
+        assert!(validate_external_url("https://example.com/a b").is_err());
+        assert!(validate_external_url("https://example.com/\nfoo").is_err());
+        assert!(validate_external_url("https://example.com/\"x").is_err());
+        assert!(validate_external_url("https://example.com/'x").is_err());
+        assert!(validate_external_url("https://example.com/<x>").is_err());
+        assert!(validate_external_url("https://example.com/`x").is_err());
+        assert!(validate_external_url("https://example.com/\\x").is_err());
+        let too_long = format!("https://example.com/{}", "a".repeat(2050));
+        assert!(validate_external_url(&too_long).is_err());
+    }
 }
