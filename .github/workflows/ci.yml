@@ -115,8 +115,9 @@ jobs:
         if: steps.detect.outputs.exists == 'true'
         run: npm ci
 
-      - name: Typecheck & Build
+      - name: Test, Typecheck & Build
         if: steps.detect.outputs.exists == 'true'
         run: |
+          npm test
           npm run typecheck
           npm run build

@@ -52,17 +52,36 @@ Lộ trình chia sản phẩm thành **4 mốc phát hành tăng dần** — m�
 
 ---
 
-## Mốc `v0.4` — Power-User Windows Desktop, PDF Executive, Backup & Đóng gói `.msi`
+## Mốc `v0.4` — Power-User Windows Desktop, PDF Executive, Backup & Đóng gói `.msi` — *Đã triển khai lõi tính năng*
 
 **Mục tiêu:** Hoàn thiện trải nghiệm ứng dụng Desktop Windows thực chiến, an toàn dữ liệu tuyệt đối và sẵn sàng cài đặt dùng lâu dài.
 
-- **Tính năng Desktop & Power-User:**
-  - **Silent System Tray (`SP3`)** & bộ phím tắt chuẩn (`KY1`).
-  - **Cửa sổ nổi Spotlight (`Q1` `Ctrl+Shift+Space`)** + nhập giọng nói Tiếng Việt (`VO3`).
-  - **Widget Pomodoro luôn nổi `56px` tự nở khi rê (`ZM3`)**.
-  - **Cài đặt Slide-Over (`ST3`)** + **Theme Studio (`W6` + `HsvColorPicker #479`)** + hoàn thiện Song ngữ **VI/EN**.
-  - **Xuất PDF 1 trang A4 Executive (`PD2`)**.
-  - **Sao lưu tự động 14 ngày + Thùng rác 30 ngày + Xuất/Nhập `.planflow.zip` (`BK3`)**.
-- **Đóng gói & Kiểm định cuối:**
-  - Đóng gói bộ cài Windows (`PlanFlow.exe` / `.msi`) kèm icon `IC1`.
-  - Pass toàn bộ `TC-001`–`TC-020`, kiểm định `prefers-reduced-motion`, rà soát `/ponytail-audit` & `/ponytail-debt`.
+- **Đã hoàn thành trong `v0.4`:**
+  - **Thùng rác 30 ngày (`BK3`/`BR-004`)**: liệt kê, khôi phục, xóa vĩnh viễn và tự dọn quá hạn 30 ngày cho cả `work_items` và `milestones`.
+  - **Snapshot SQLite tự động 14 ngày (`VACUUM INTO`) & Khôi phục JSON an toàn**: tự chụp bản sao lưu `planflow-YYYY-MM-DD.db` mỗi ngày khi mở app, giữ tối đa 14 bản, hỗ trợ `Chụp ngay` và khôi phục JSON mà **không đụng API Key**.
+  - **AI Tách 3 bước nhỏ (`X5`)** ngay trên từng thẻ công việc (kế thừa ngày và mốc, tôn trọng Token Guard + fallback heuristic offline).
+  - **Âm lịch Việt Nam UTC+7 chuẩn Hồ Ngọc Đức (`AL1`)** (đã kiểm chứng Tết 2025–2028) & **Xuất/Nhập lịch `.ics` RFC 5545 (`Y2`)**.
+  - **Kéo-Thả Eisenhower 2×2 & Form inline `@NgườiLiênQuan` (`WA1`)**, gỡ/ghim Pomodoro ngay trên trục giờ Timebox.
+  - **Ghi chú nâng cao (`K1`, `X4`, `RT3`, `BM1`)**: Slash menu `/ Khối`, Nhập/Xuất `.md` có YAML frontmatter, tự sinh `Nhật ký hôm nay` sau `08:00`, xóa ghi chú có Undo, phân trang thật Reading List (`#449`) + thêm/xóa tài liệu.
+  - **Timeline Mốc 21 ngày thật (`V2`)**, form inline **Thói quen (`H3`)** & **Hũ Thành Tựu (`WJ1`)** kèm xuất tóm tắt CV `.md`.
+  - **Bản in PDF A4 Executive (`PD2`)** (`@media print` ẩn khung app, in 1 trang A4 sắc nét).
+  - **Cài đặt 4 tab (`ST3`)** (thêm tab `Dữ liệu` & thanh chỉnh quỹ thời gian/ngày), **Spotlight Mic giọng nói Tiếng Việt (`VO3`)**, **Pomodoro `25/15/5` (`ZM3`)**, và **Song ngữ `VI/EN`** (`src/lib/i18n.ts`).
+  - **Bộ kiểm thử tự động Node 24 (`npm test`)** và CI pipeline (`.github/workflows/ci.yml`).
+- **Còn lại tùy chọn cho phát hành công khai:** đóng gói bộ cài `.msi` bằng `npx tauri build`.
+
+---
+
+## Mốc `v0.5` — Tinh gọn Điều hướng (Hướng 1), Ghi nhanh toàn Windows (`G1`) & Thông báo Native (`G3`) — *Đã triển khai*
+
+- **Tinh gọn còn 3 mục chính:** Lược bỏ trang `Mục tiêu` riêng (`MilestonesView.tsx`), giữ đúng `Tổng quan` · `Kế hoạch` (`Hôm nay`, `Tuần`, `Lịch & Mốc`, `Đang chờ`) · `Ghi chú` (+ `Cài đặt`). Quản lý Mốc hạn chót (thêm, sửa, xóa có Hoàn tác, đếm ngược, AI chia bước rải ngày) được tích hợp trực tiếp vào **Lịch**.
+- **Ghi nhanh toàn Windows (`G1`):** Thêm **System Tray** chạy nền khi đóng cửa sổ chính (`minimize_to_tray`), phím tắt toàn cục `Alt+Shift+Space` (fallback `Ctrl+Shift+Space`), cửa sổ nổi `quick-capture` (`560×215`) cho phép lưu **Việc hôm nay** hoặc **Ghi chú nhanh** kèm đồng bộ tức thì qua event `planflow:data-updated`.
+- **Thông báo nhắc việc Windows (`G3`):** Tích hợp `tauri-plugin-notification` và vòng lặp kiểm tra nền mỗi 60 giây trong Rust nhắc trước giờ Timebox (`5 / 10 / 15` phút) và Deadline mốc (sau `08:00` sáng, chống trùng lặp theo ngày), kèm nút `Gửi thử` trong Cài đặt.
+
+---
+
+## Mốc `v0.6` — Đổi định dạng Tài liệu Cục bộ (`Đổi file`) & AI tự đọc Word/Excel — *Đã triển khai*
+
+- **Trang riêng `Đổi file` (`ConverterView` — Cách B):** 4 mục chính trên Sidebar (**Tổng quan · Kế hoạch · Ghi chú · Đổi file**), hàng đợi kéo-thả kiểu VERT hỗ trợ kéo thả trực tiếp từ Windows Explorer (`onDragDropEvent`), hiển thị trạng thái engine thật (`MS Word 16`, `MS Excel 16`, `MS PowerPoint 16`, `Rust Native`, `LibreOffice` dự phòng) và mở thẳng thư mục kết quả.
+- **Lõi Rust (`src-tauri/src/converter.rs`):** Kết hợp crate thuần Rust (`image`, `calamine`, `rust_xlsxwriter`, `zip`, `base64`) + **MS Office COM** an toàn (truyền đường dẫn qua biến môi trường `PF_IN`/`PF_OUT`) + **FFmpeg** (ẩn cửa sổ CMD, gọi trực tiếp không qua shell) + đóng gói ảnh thành PDF 1.4, xuất `HTML5` / `EPUB` / `JSON`.
+- **AI tự đọc tài liệu & Xuất Word trong Ghi chú:** Kéo thả `.docx` / `.xlsx` / `.xls` / `.ods` / `.csv` vào Ghi chú sẽ tự bóc nội dung gửi sang AI tóm tắt & trích đầu việc ở cột `Bản AI gợi ý`; thêm nút **Xuất Word (`.docx`)** ngay trên thanh đầu Ghi chú.
+- **Vòng tròn Donut `Ctrl + Kéo` toàn Windows (Mức 2 — đầy đủ 4 nhóm kiểu Filee):** Thêm cửa sổ trong suốt không viền `donut-overlay` (`340×340`, `index.html?mode=donut`), luồng nền `src-tauri/src/donut_trigger.rs` dùng `device_query` phát hiện cử chỉ giữ `Ctrl + Kéo >= 22px` để hiện vòng tròn ngay tại con trỏ (kèm phím tắt `Alt+Shift+D` và công tắc bật/tắt trong Cài đặt & trang `Đổi file`). Hỗ trợ đầy đủ 4 nhóm: **Tài liệu** (`PDF`, `DOCX`, `HTML`, `TXT`, `MD`, `EPUB`, `CSV`, `XLSX`, `JSON`), **Ảnh/HEIC** (`PNG`, `JPG`, `JPG 70%`, `WEBP`, `BMP`, `ICO`, `TIFF`, `GIF`, `PDF`), **Video** (`MP4`, `MP4 720p`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, `MP3`) và **Âm thanh** (`MP3`, `WAV`, `M4A`, `OGG`, `FLAC`). Khi đang chuyển đổi, vòng ngoài tự thu gọn mượt mà để lại vòng tiến độ `%` → tick xanh lá và lưu file mới ngay cạnh file gốc.

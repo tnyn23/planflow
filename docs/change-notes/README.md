@@ -4,3 +4,11 @@ Lưu biên bản cho các đợt thay đổi quan trọng về schema, hợp đ�
 
 ## Quy ước đặt tên file
 `YYYY-MM-DD-<mo-ta-ngan>.md` (ví dụ: `2026-12-30-init-planflow-docs-and-architecture.md`).
+
+## Danh sách Change Notes
+- [2026-12-30-v0.1-mvp-core.md](./2026-12-30-v0.1-mvp-core.md)
+- [2026-12-31-v0.2-full-ui-notes-voice-calendar.md](./2026-12-31-v0.2-full-ui-notes-voice-calendar.md)
+- [2026-12-31-v0.3-real-ai-providers-and-learning.md](./2026-12-31-v0.3-real-ai-providers-and-learning.md)
+- [2026-12-31-v0.4-complete-desktop-and-verification.md](./2026-12-31-v0.4-complete-desktop-and-verification.md)
+- [2026-12-31-v0.5-streamlined-nav-quick-capture-notifications.md](./2026-12-31-v0.5-streamlined-nav-quick-capture-notifications.md)
+- [2026-12-31-v0.6-document-converter-and-ai-doc-reader.md](./2026-12-31-v0.6-document-converter-and-ai-doc-reader.md)
