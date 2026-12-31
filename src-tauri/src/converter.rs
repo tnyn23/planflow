@@ -1959,7 +1959,7 @@ mod tests {
         let mut archive = ZipArchive::new(Cursor::new(epub_bytes)).unwrap();
         {
             let mut first = archive.by_index(0).unwrap();
-            assert_eq!(first.name(), "mimetype");
+            assert_eq!(first.name().unwrap(), "mimetype");
             let mut mt = String::new();
             first.read_to_string(&mut mt).unwrap();
             assert_eq!(mt, "application/epub+zip");
