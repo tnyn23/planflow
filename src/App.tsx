@@ -1,28 +1,49 @@
-// Ung dung chinh PlanFlow: TopHeader + CollapsibleSidebar (#417) + 6 Man hinh + Bottom AI Dock + Toast #435 + Overlays
+// Ung dung chinh PlanFlow: TopHeader + CollapsibleSidebar (#417) + 3 nhom chinh (Dashboard, Ke hoach, Ghi chu) + Bottom AI Dock + Toast #435 + QuickCaptureWindow (G1)
+import { listen } from "@tauri-apps/api/event";
 import { useEffect } from "react";
 
 import { CloseCircle, DangerTriangle } from "./components/icons/SolarIcons";
 import { CornerStatusPill } from "./components/layout/CornerStatusPill";
 import { DesktopOverlays } from "./components/layout/DesktopOverlays";
+import { DonutOverlayWindow } from "./components/layout/DonutOverlayWindow";
+import { QuickCaptureWindow } from "./components/layout/QuickCaptureWindow";
 import { TopHeader } from "./components/layout/TopHeader";
 import { CollapsibleSidebar } from "./components/lucian/CollapsibleSidebar";
 import { ToastStack } from "./components/lucian/ToastStack";
 import { AiBottomDock } from "./features/ai-review/AiBottomDock";
 import { CalendarView } from "./features/calendar/CalendarView";
+import { ConverterView } from "./features/converter/ConverterView";
 import { DailyView } from "./features/daily/DailyView";
 import { DashboardView } from "./features/dashboard/DashboardView";
-import { MilestonesView } from "./features/milestones/MilestonesView";
 import { NotesView } from "./features/notes/NotesView";
 import { WeeklyView } from "./features/weekly/WeeklyView";
+import { isTauriRuntime } from "./lib/ipc";
 import { resolveEffectiveTheme, usePlanFlowStore } from "./store/usePlanFlowStore";
 
+const windowMode =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("mode")
+    : null;
+
 export function App() {
+  if (windowMode === "quick-capture") {
+    return <QuickCaptureWindow />;
+  }
+  if (windowMode === "donut") {
+    return <DonutOverlayWindow />;
+  }
+  return <MainApp />;
+}
+
+function MainApp() {
   const {
     activeTab,
     sidebarRail,
     errorBanner,
     clearError,
     bootstrap,
+    refreshAll,
+    reloadExtras,
     settings,
     aiDockOpen,
     setAiDockOpen,
@@ -34,6 +55,21 @@ export function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Dong bo du lieu khi cua so ghi nhanh toan cuc (G1) vua luu xong
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    void listen("planflow:data-updated", () => {
+      void refreshAll();
+      void reloadExtras();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [refreshAll, reloadExtras]);
 
   // Tu dong kiem tra moc 19:00 moi phut de chuyen M1 <-> NG1 khi che do auto bat
   useEffect(() => {
@@ -48,7 +84,7 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [settings.theme_mode]);
 
-  // Phim tat toan cuc KY1: Ctrl+K, Ctrl+J, Ctrl+Shift+Space, Ctrl+,, Esc
+  // Phim tat noi bo KY1: Ctrl+K, Ctrl+J, Ctrl+Shift+Space, Ctrl+,, Esc
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
@@ -111,7 +147,7 @@ export function App() {
           {activeTab === "daily" && <DailyView />}
           {activeTab === "weekly" && <WeeklyView />}
           {activeTab === "notes" && <NotesView />}
-          {activeTab === "milestones" && <MilestonesView />}
+          {activeTab === "converter" && <ConverterView />}
         </div>
       </main>
 
