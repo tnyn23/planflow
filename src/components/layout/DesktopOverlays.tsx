@@ -1,7 +1,6 @@
-// Cac thanh phan noi desktop: Pomodoro ZM3 (25/15/5 + am thanh), Command Palette Ctrl+K, Spotlight Q1 + Mic VO3, Cai dat ST3 4 tab & Sticky Note Ghim noi
+// Cac thanh phan noi desktop: Pomodoro ZM3 (25/15/5 + am thanh), Command Palette Ctrl+K, Cai dat ST3 4 tab & Sticky Note Ghim noi
 import { useEffect, useRef, useState } from "react";
 
-import { Microphone3 } from "../icons/SolarIcons";
 import {
   downloadTextFile,
   formatFileSize,
@@ -29,7 +28,6 @@ export function DesktopOverlays() {
     settingsOpen,
     settingsTab,
     paletteOpen,
-    spotlightOpen,
     pinnedNoteId,
     pomoTaskTitle,
     setActiveTab,
@@ -37,14 +35,11 @@ export function DesktopOverlays() {
     setSettingsTab,
     openSettingsAt,
     setPaletteOpen,
-    setSpotlightOpen,
     togglePinNote,
-    quickCapture,
     runAiReview,
     updateSettings,
     saveDesktopPrefs,
     sendTestNotification,
-    mutateExtras,
     seedStarterData,
     loadTrashAndSnapshots,
     restoreTrashTask,
@@ -61,13 +56,10 @@ export function DesktopOverlays() {
   const [pomoSec, setPomoSec] = useState(25 * 60);
   const [pomoRunning, setPomoRunning] = useState(false);
 
-  // Command palette & Spotlight inputs + VO3 voice recognition
+  // Command palette input
   const [palQuery, setPalQuery] = useState("");
-  const [spotInput, setSpotInput] = useState("");
-  const [spotListening, setSpotListening] = useState(false);
   const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
-  const spotSpeechRef = useRef<{ stop: () => void } | null>(null);
 
   // Giu DOM trong 290ms khi dong Settings Drawer de hieu ung truot ra chay muot
   const [settingsMounted, setSettingsMounted] = useState(settingsOpen);
@@ -103,96 +95,14 @@ export function DesktopOverlays() {
         if (prev <= 1) {
           setPomoRunning(false);
           playCrispPop(settings.sound_enabled);
-          mutateExtras(
-            (p) => ({ ...p, xp: p.xp + 40 }),
-            `Hoàn thành phiên Pomodoro ${pomoPresetMins}p (+40 XP)`,
-          );
+          pushToast(`Hoàn thành phiên Pomodoro ${pomoPresetMins}p`);
           return pomoPresetMins * 60;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(t);
-  }, [pomoRunning, pomoPresetMins, settings.sound_enabled, mutateExtras]);
-
-  useEffect(() => {
-    if (!spotlightOpen && spotSpeechRef.current) {
-      try {
-        spotSpeechRef.current.stop();
-      } catch {
-        // Bo qua
-      }
-      spotSpeechRef.current = null;
-      setSpotListening(false);
-    }
-  }, [spotlightOpen]);
-
-  const toggleSpotlightVoice = () => {
-    if (spotListening) {
-      try {
-        spotSpeechRef.current?.stop();
-      } catch {
-        // Bo qua
-      }
-      spotSpeechRef.current = null;
-      setSpotListening(false);
-      return;
-    }
-    const win = window as unknown as {
-      SpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-      webkitSpeechRecognition?: new () => {
-        lang: string;
-        continuous: boolean;
-        interimResults: boolean;
-        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
-        onend: (() => void) | null;
-        start: () => void;
-        stop: () => void;
-      };
-    };
-    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SR) {
-      pushToast("WebView chưa hỗ trợ nhận diện giọng nói trực tiếp — hãy gõ nhanh hoặc dùng Ghi âm trong Ghi chú");
-      return;
-    }
-    try {
-      const sr = new SR();
-      sr.lang = "vi-VN";
-      sr.continuous = false;
-      sr.interimResults = true;
-      sr.onresult = (ev) => {
-        let txt = "";
-        for (let i = 0; i < ev.results.length; i++) {
-          txt += `${ev.results[i][0].transcript} `;
-        }
-        setSpotInput(txt.trim());
-      };
-      sr.onerror = () => {
-        setSpotListening(false);
-        spotSpeechRef.current = null;
-      };
-      sr.onend = () => {
-        setSpotListening(false);
-        spotSpeechRef.current = null;
-      };
-      sr.start();
-      spotSpeechRef.current = sr;
-      setSpotListening(true);
-    } catch {
-      setSpotListening(false);
-      pushToast("Không thể mở Micro để nhập giọng nói");
-    }
-  };
+  }, [pomoRunning, pomoPresetMins, settings.sound_enabled, pushToast]);
 
   const handleImportBackupFile = (files: FileList | null) => {
     const f = files?.[0];
@@ -752,81 +662,6 @@ export function DesktopOverlays() {
               ))}
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Spotlight Quick Capture Q1 (Ctrl+Shift+Space) + Mic VO3 */}
-      {spotlightOpen && (
-        <div
-          className="pf-no-print pf-modal-backdrop fixed inset-0 z-60 flex items-start justify-center bg-black/45 pt-[14vh] backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSpotlightOpen(false);
-          }}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void quickCapture(spotInput);
-              setSpotInput("");
-              setSpotlightOpen(false);
-            }}
-            className="pf-modal-enter flex w-[540px] max-w-[94vw] flex-col gap-3 rounded-2xl p-4 shadow-2xl"
-            style={{ backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold">Spotlight Ghi Nhanh (Ctrl+Shift+Space)</span>
-              <span className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
-                AI tự phân loại ngay (Kiểu A)
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                autoFocus
-                required
-                value={spotInput}
-                onChange={(e) => setSpotInput(e.target.value)}
-                placeholder="VD: Viết Chương 2 đồ án trước 17h, Đóng tiền trọ, Chạy bộ 30 phút..."
-                className="min-w-0 flex-1 rounded-xl px-3.5 py-2.5 text-sm outline-none"
-                style={{ backgroundColor: "var(--pf-bg)", border: "1.5px solid var(--pf-accent)" }}
-              />
-              <button
-                type="button"
-                onClick={toggleSpotlightVoice}
-                title="Nhập giọng nói tiếng Việt (VO3)"
-                aria-label="Nhập giọng nói tiếng Việt"
-                className="flex h-10 w-10 flex-none cursor-pointer items-center justify-center rounded-xl border"
-                style={
-                  spotListening
-                    ? {
-                        backgroundColor: "var(--pf-danger)",
-                        borderColor: "var(--pf-danger)",
-                        color: "#fff",
-                      }
-                    : {
-                        backgroundColor: "var(--pf-sidebar)",
-                        borderColor: "var(--pf-border)",
-                        color: "var(--pf-accent)",
-                      }
-                }
-              >
-                <Microphone3 weight="BoldDuotone" size={18} color="currentColor" />
-              </button>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                {spotListening
-                  ? "Đang nghe tiếng Việt..."
-                  : "Hỗ trợ gõ tự nhiên, giọng nói (VO3) hoặc cú pháp !P1 @Mốc ~45m #tag"}
-              </span>
-              <button
-                type="submit"
-                className="cursor-pointer rounded-xl px-4 py-1.5 text-xs font-bold"
-                style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
-              >
-                Lưu công việc
-              </button>
-            </div>
-          </form>
         </div>
       )}
     </>

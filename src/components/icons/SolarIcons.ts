@@ -1,27 +1,18 @@
 // Import truc tiep tung icon Solar Bold Duotone (tranh barrel 15MB gay tre khoi dong WebView2)
-export { default as AltArrowLeft } from "@solar-icons/react/csr/arrows/AltArrowLeft";
-export { default as AltArrowRight } from "@solar-icons/react/csr/arrows/AltArrowRight";
 export { default as Restart } from "@solar-icons/react/csr/arrows/Restart";
 export { default as Download } from "@solar-icons/react/csr/arrows-action/Download";
 export { default as Upload } from "@solar-icons/react/csr/arrows-action/Upload";
-export { default as StarsMinimalistic } from "@solar-icons/react/csr/astronomy/StarsMinimalistic";
 export { default as Star } from "@solar-icons/react/csr/like/Star";
-export { default as Global } from "@solar-icons/react/csr/map/Global";
 export { default as DocumentText } from "@solar-icons/react/csr/notes/DocumentText";
-export { default as BookBookmark } from "@solar-icons/react/csr/school/BookBookmark";
 export { default as Magnifer } from "@solar-icons/react/csr/search/Magnifer";
 export { default as LockKeyhole } from "@solar-icons/react/csr/security/LockKeyhole";
 export { default as Settings } from "@solar-icons/react/csr/settings/Settings";
 export { default as Widget2 } from "@solar-icons/react/csr/settings/Widget2";
 export { default as Calendar } from "@solar-icons/react/csr/time/Calendar";
 export { default as ClockCircle } from "@solar-icons/react/csr/time/ClockCircle";
-export { default as AddCircle } from "@solar-icons/react/csr/ui/AddCircle";
-export { default as Bolt } from "@solar-icons/react/csr/ui/Bolt";
 export { default as CheckCircle } from "@solar-icons/react/csr/ui/CheckCircle";
 export { default as CloseCircle } from "@solar-icons/react/csr/ui/CloseCircle";
-export { default as CupStar } from "@solar-icons/react/csr/ui/CupStar";
 export { default as DangerTriangle } from "@solar-icons/react/csr/ui/DangerTriangle";
-export { default as Flag } from "@solar-icons/react/csr/ui/Flag";
 export { default as MagicStick3 } from "@solar-icons/react/csr/ui/MagicStick3";
 export { default as Pin } from "@solar-icons/react/csr/ui/Pin";
 export { default as SliderVertical } from "@solar-icons/react/csr/ui/SliderVertical";
@@ -29,7 +20,4 @@ export { default as TrashBinTrash } from "@solar-icons/react/csr/ui/TrashBinTras
 export { default as UsersGroupRounded } from "@solar-icons/react/csr/users/UsersGroupRounded";
 export { default as Camera } from "@solar-icons/react/csr/video/Camera";
 export { default as Microphone3 } from "@solar-icons/react/csr/video/Microphone3";
-export { default as Pause } from "@solar-icons/react/csr/video/Pause";
-export { default as Play } from "@solar-icons/react/csr/video/Play";
 export { default as Moon } from "@solar-icons/react/csr/weather/Moon";
-export { default as Sun2 } from "@solar-icons/react/csr/weather/Sun2";

@@ -6,11 +6,8 @@ import { usePlanFlowStore } from "../../store/usePlanFlowStore";
 export function CornerStatusPill() {
   const { dayTasks, settings, aiConfig, openSettingsAt } = usePlanFlowStore();
 
-  const activeMins = dayTasks
-    .filter((item) => item.status !== "done" && item.status !== "archived")
-    .reduce((sum, item) => sum + (item.estimate_minutes ?? 30), 0);
-
-  const overloaded = activeMins > settings.daily_capacity_minutes;
+  const todayActive = dayTasks.filter((item) => item.status !== "archived");
+  const doneCount = todayActive.filter((item) => item.status === "done").length;
   const dbLabel = isTauriRuntime() ? "SQLite" : "Local";
   const aiOnline =
     aiConfig.provider === "ollama" ||
@@ -63,11 +60,8 @@ export function CornerStatusPill() {
       <span>•</span>
       <span>{dbLabel}</span>
       <span>•</span>
-      <span
-        className="pf-mono font-semibold"
-        style={{ color: overloaded ? "var(--pf-danger)" : "var(--pf-text)" }}
-      >
-        {activeMins}/{settings.daily_capacity_minutes}m
+      <span className="pf-mono font-semibold" style={{ color: "var(--pf-text)" }}>
+        {doneCount}/{todayActive.length} việc
       </span>
     </button>
   );

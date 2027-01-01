@@ -317,7 +317,6 @@ interface PlanFlowState {
   settingsOpen: boolean;
   settingsTab: SettingsTabId;
   paletteOpen: boolean;
-  spotlightOpen: boolean;
 
   dayTasks: WorkItemDto[];
   weekTasks: WorkItemDto[];
@@ -357,7 +356,6 @@ interface PlanFlowState {
   setSettingsTab: (tab: SettingsTabId) => void;
   openSettingsAt: (tab: SettingsTabId) => void;
   setPaletteOpen: (v: boolean) => void;
-  setSpotlightOpen: (v: boolean) => void;
   setPomoTaskTitle: (title: string) => void;
   clearError: () => void;
 
@@ -388,18 +386,6 @@ interface PlanFlowState {
   createSnapshotNow: () => Promise<void>;
   importBackupJson: (jsonText: string) => Promise<void>;
   ensureDailyNoteToday: (forceOpen?: boolean) => void;
-
-  createMilestone: (title: string, kind: string, targetDate: string, colorHex: string) => Promise<void>;
-  updateMilestone: (req: {
-    id: string;
-    title?: string;
-    kind?: string;
-    target_date?: string;
-    status?: string;
-    color_hex?: string;
-  }) => Promise<void>;
-  softDeleteMilestone: (id: string) => Promise<void>;
-  runBackPlanner: (milestoneId: string) => Promise<void>;
 
   loadDesktopPrefs: () => Promise<void>;
   saveDesktopPrefs: (patch: Partial<DesktopPrefsDto>) => Promise<void>;
@@ -446,7 +432,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   settingsOpen: false,
   settingsTab: "appearance",
   paletteOpen: false,
-  spotlightOpen: false,
 
   dayTasks: [],
   weekTasks: [],
@@ -526,7 +511,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   setSettingsTab: (tab) => set({ settingsTab: tab }),
   openSettingsAt: (tab) => set({ settingsOpen: true, settingsTab: tab, aiDockOpen: false }),
   setPaletteOpen: (v) => set({ paletteOpen: v }),
-  setSpotlightOpen: (v) => set({ spotlightOpen: v }),
   setPomoTaskTitle: (title) => set({ pomoTaskTitle: title }),
   clearError: () => set({ errorBanner: null }),
 
@@ -824,9 +808,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     try {
       await ipc.tasksManualUpdate(req);
       set({ errorBanner: null });
-      if (req.status === "done" && before?.status !== "done") {
-        get().mutateExtras((p) => ({ ...p, xp: p.xp + 25 }));
-      }
       // Tang 2 Tu hoc (Train AI): ghi nhan bai hoc vao SQLite khi nguoi dung sua tay phan loai AI
       if (
         before &&
@@ -961,110 +942,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
   },
 
-  createMilestone: async (title, kind, targetDate, colorHex) => {
-    if (!isTauriRuntime()) {
-      const m: MilestoneDto = {
-        id: `m-${Date.now()}`,
-        title,
-        kind: kind as MilestoneDto["kind"],
-        target_date: targetDate,
-        is_lunar: false,
-        color_hex: colorHex,
-        status: "active",
-        total_tasks: 0,
-        completed_tasks: 0,
-        progress_pct: 0,
-        created_at_utc: Date.now(),
-        updated_at_utc: Date.now(),
-      };
-      const prev = get().milestones;
-      set({ milestones: [m, ...prev] });
-      saveBrowserFallback(get().weekTasks, get().milestones);
-      get().pushToast(`Đã tạo mốc "${title}"`, {
-        onUndo: () => {
-          set({ milestones: prev });
-          saveBrowserFallback(get().weekTasks, prev);
-        },
-      });
-      return;
-    }
-    try {
-      const created = await ipc.milestonesCreate({
-        title,
-        kind,
-        target_date: targetDate,
-        color_hex: colorHex,
-      });
-      await get().refreshAll();
-      playCrispPop(get().settings.sound_enabled);
-      get().pushToast(`Đã tạo mốc "${created.title}"`, {
-        onUndo: async () => {
-          await ipc.milestonesSoftDelete(created.id);
-          await get().refreshAll();
-        },
-      });
-    } catch (err) {
-      set({ errorBanner: formatApiError(err) });
-    }
-  },
-
-  updateMilestone: async (req) => {
-    if (!isTauriRuntime()) {
-      const next = get().milestones.map((m) =>
-        m.id !== req.id
-          ? m
-          : {
-              ...m,
-              ...(req.title !== undefined ? { title: req.title } : {}),
-              ...(req.kind !== undefined ? { kind: req.kind as MilestoneDto["kind"] } : {}),
-              ...(req.target_date !== undefined ? { target_date: req.target_date } : {}),
-              ...(req.status !== undefined ? { status: req.status as MilestoneDto["status"] } : {}),
-              ...(req.color_hex !== undefined ? { color_hex: req.color_hex } : {}),
-              updated_at_utc: Date.now(),
-            },
-      );
-      set({ milestones: next });
-      saveBrowserFallback(get().weekTasks, next);
-      get().pushToast("Đã cập nhật mốc hạn chót");
-      return;
-    }
-    try {
-      await ipc.milestonesUpdate(req);
-      await get().refreshAll();
-      playCrispPop(get().settings.sound_enabled);
-      get().pushToast("Đã cập nhật mốc hạn chót");
-    } catch (err) {
-      set({ errorBanner: formatApiError(err) });
-    }
-  },
-
-  softDeleteMilestone: async (id) => {
-    if (!isTauriRuntime()) {
-      const prev = get().milestones;
-      set({ milestones: prev.filter((m) => m.id !== id) });
-      saveBrowserFallback(get().weekTasks, get().milestones);
-      get().pushToast("Đã xóa mốc hạn chót", {
-        onUndo: () => {
-          set({ milestones: prev });
-          saveBrowserFallback(get().weekTasks, prev);
-        },
-      });
-      return;
-    }
-    try {
-      await ipc.milestonesSoftDelete(id);
-      await get().refreshAll();
-      get().pushToast("Đã chuyển mốc vào Thùng rác 30 ngày", {
-        onUndo: async () => {
-          await ipc.trashRestoreMilestone(id);
-          await get().refreshAll();
-        },
-      });
-    } catch (err) {
-      set({ errorBanner: formatApiError(err) });
-    }
-  },
-
   loadDesktopPrefs: async () => {
     if (!isTauriRuntime()) return;
     try {
@@ -1102,30 +979,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
       get().pushToast("Đã gửi thông báo thử nghiệm lên Windows");
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
-    }
-  },
-
-  runBackPlanner: async (milestoneId) => {
-    const ms = get().milestones.find((m) => m.id === milestoneId);
-    if (!ms) return;
-    if (!isTauriRuntime()) {
-      await get().quickCapture(`[${ms.title}] Chặng 1: Chuẩn bị & chốt phạm vi !P1 ~60m`, "do_now");
-      await get().quickCapture(`[${ms.title}] Chặng 2: Rà soát & hoàn thiện cuối !P2 ~60m`, "schedule");
-      get().pushToast(`AI đã chia 2 chặng lộ trình ngược cho "${ms.title}"`);
-      return;
-    }
-    set({ loadingAi: true, planningMilestoneId: milestoneId });
-    try {
-      const res = await ipc.aiPlanMilestone(milestoneId);
-      await Promise.all([get().refreshAll(), get().refreshAiMeta()]);
-      playCrispPop(get().settings.sound_enabled);
-      get().pushToast(
-        `AI (${res.provider_used}) đã chia ${res.created_tasks.length} chặng cho "${res.milestone_title}"`,
-      );
-    } catch (err) {
-      set({ errorBanner: formatApiError(err) });
-    } finally {
-      set({ loadingAi: false, planningMilestoneId: null });
     }
   },
 
@@ -1169,10 +1022,9 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     if (!isTauriRuntime()) return;
     try {
       await ipc.aiApplySuggestion(suggestionId);
-      get().mutateExtras((p) => ({ ...p, xp: p.xp + 15 }));
       await get().refreshAll();
       playCrispPop(get().settings.sound_enabled);
-      get().pushToast("Đã áp dụng gợi ý 1-click (+15 XP)");
+      get().pushToast("Đã áp dụng gợi ý 1-click");
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
     }

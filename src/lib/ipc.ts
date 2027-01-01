@@ -116,8 +116,6 @@ export const ipc = {
     invoke<WorkItemDto>("tasks_manual_update", { request }),
   tasksUnlockField: (id: string, field: string) =>
     invoke<WorkItemDto>("tasks_unlock_field", { id, field }),
-  tasksReclassifyUnlocked: (id: string) =>
-    invoke<WorkItemDto>("tasks_reclassify_unlocked", { id }),
   tasksSoftDelete: (id: string) => invoke<void>("tasks_soft_delete", { id }),
   tasksRestore: (id: string) => invoke<WorkItemDto>("tasks_restore", { id }),
   tasksRolloverYesterday: (todayDate: string) =>
@@ -192,8 +190,6 @@ export const ipc = {
     }),
   aiPlanMilestone: (milestoneId: string) =>
     invoke<AiMilestonePlanDto>("ai_plan_milestone", { milestoneId }),
-  aiBreakDownTask: (id: string) =>
-    invoke<AiTaskBreakdownDto>("ai_break_down_task", { id }),
   aiReclassifyTask: (id: string) =>
     invoke<AiReclassifyResultDto>("ai_reclassify_task", { id }),
   aiGetTokenUsage: () => invoke<AiTokenUsageDto>("ai_get_token_usage"),
@@ -222,10 +218,6 @@ export const ipc = {
     invoke<ConvertFileResultDto>("converter_convert_file", { request }),
   converterExtractDocument: (fileName: string, base64Data: string) =>
     invoke<ExtractedDocumentDto>("converter_extract_document", { fileName, base64Data }),
-  converterExportNoteDocx: (title: string, plainText: string) =>
-    invoke<ConvertFileResultDto>("converter_export_note_docx", { title, plainText }),
-  converterExportTasksXlsx: (title: string, rows: string[][]) =>
-    invoke<ConvertFileResultDto>("converter_export_tasks_xlsx", { title, rows }),
   converterFetchUrlImage: (url: string) =>
     invoke<FetchedImageDto>("converter_fetch_url_image", { url }),
   converterOpenInExplorer: (path: string) =>

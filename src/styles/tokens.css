@@ -127,10 +127,6 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-.pf-tabular {
-  font-variant-numeric: tabular-nums;
-}
-
 /* Nen so ke dong B4 (28px) */
 .pf-ruled-canvas {
   background-color: var(--pf-bg);
@@ -991,88 +987,6 @@ html {
   animation: pfCalDaySwap 220ms var(--pf-ease) both;
 }
 
-/* ================= Mood Reaction Picker (lvloper MIT, zero clip) ================= */
-/* From Uiverse.io by lvloper - https://uiverse.io/lvloper/modern-ladybug-94 */
-/* MIT License, Copyright (c) lvloper (Luciano Mizrahi) */
-.pf-mood-item {
-  position: relative;
-  width: 64px;
-  height: 68px;
-  overflow: visible;
-  text-align: center;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-}
-
-.pf-mood-circle {
-  position: absolute;
-  top: 6px;
-  left: 4px;
-  width: 56px;
-  height: 56px;
-  border-radius: 9999px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 300ms ease, box-shadow 250ms ease;
-  transform-origin: top center;
-  box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.22);
-}
-
-.pf-mood-item:hover .pf-mood-circle,
-.pf-mood-item.active .pf-mood-circle {
-  transform: scale(0.6);
-  transform-origin: top center;
-}
-
-.pf-mood-item.active .pf-mood-circle {
-  box-shadow: 0 0 0 4px var(--pf-card), 0 0 0 7px var(--pf-accent);
-}
-
-.pf-mood-label {
-  position: absolute;
-  bottom: 2px;
-  left: 50%;
-  transform: translate(-50%, 10px);
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-  color: var(--pf-text);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 260ms ease, transform 300ms ease;
-}
-
-.pf-mood-item:hover .pf-mood-label,
-.pf-mood-item.active .pf-mood-label {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
-/* iOS Energy Slider (SL1) */
-.pf-ios-range {
-  -webkit-appearance: none;
-  appearance: none;
-  flex: 1;
-  height: 6px;
-  border-radius: 999px;
-  outline: none;
-  cursor: pointer;
-}
-
-.pf-ios-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 1.5px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.1);
-}
-
 /* Floating Pomodoro Morphing Widget ZM3 */
 .pf-pomo-float {
   position: fixed;
@@ -1567,6 +1481,181 @@ html {
   }
 }
 
+/* Chuyen dong mo/dong muot cot Kho Ghi chu (Master-Detail Kieu 1) */
+.pf-notes-shell {
+  display: grid;
+  grid-template-columns: 0px minmax(0, 1fr);
+  column-gap: 0px;
+  align-items: start;
+  transition:
+    grid-template-columns 300ms var(--ux-ease),
+    column-gap 300ms var(--ux-ease);
+}
+
+.pf-notes-shell.is-list-open {
+  grid-template-columns: 292px minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.pf-notes-rail {
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px;
+  position: sticky;
+  top: 68px;
+  align-self: start;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 300ms;
+}
+
+.pf-notes-shell.is-list-open .pf-notes-rail {
+  pointer-events: auto;
+  visibility: visible;
+  transition: visibility 0s linear 0s;
+}
+
+.pf-notes-rail-inner {
+  width: 288px;
+  max-height: calc(100vh - 100px);
+  opacity: 0;
+  transform: translate3d(-16px, 0, 0);
+  will-change: transform, opacity;
+  transition:
+    opacity 220ms var(--ux-ease),
+    transform 300ms var(--ux-ease);
+}
+
+.pf-notes-shell.is-list-open .pf-notes-rail-inner {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition-delay: 25ms;
+}
+
+@media (max-width: 1023px) {
+  .pf-notes-shell {
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 0;
+    grid-template-rows: 0fr auto;
+    row-gap: 0px;
+    transition:
+      grid-template-rows 300ms var(--ux-ease),
+      row-gap 300ms var(--ux-ease);
+  }
+
+  .pf-notes-shell.is-list-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    row-gap: 14px;
+  }
+
+  .pf-notes-rail {
+    position: static;
+    min-height: 0;
+  }
+
+  .pf-notes-rail-inner {
+    width: 100%;
+    max-height: 360px;
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+/* Chuyen dong mo/dong muot cot Mini-Calendar trai (Lich Cach 5) */
+.pf-cal-shell {
+  display: grid;
+  grid-template-columns: 0px minmax(0, 1fr);
+  column-gap: 0px;
+  align-items: start;
+  transition:
+    grid-template-columns 300ms var(--ux-ease),
+    column-gap 300ms var(--ux-ease);
+}
+
+.pf-cal-shell.is-side-open {
+  grid-template-columns: 240px minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.pf-cal-side-rail {
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px;
+  position: sticky;
+  top: 68px;
+  align-self: start;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 300ms;
+}
+
+.pf-cal-shell.is-side-open .pf-cal-side-rail {
+  pointer-events: auto;
+  visibility: visible;
+  transition: visibility 0s linear 0s;
+}
+
+.pf-cal-side-inner {
+  width: 236px;
+  opacity: 0;
+  transform: translate3d(-14px, 0, 0);
+  will-change: transform, opacity;
+  transition:
+    opacity 220ms var(--ux-ease),
+    transform 300ms var(--ux-ease);
+}
+
+.pf-cal-shell.is-side-open .pf-cal-side-inner {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition-delay: 25ms;
+}
+
+@media (max-width: 1023px) {
+  .pf-cal-shell {
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 0;
+    grid-template-rows: 0fr auto;
+    row-gap: 0px;
+    transition:
+      grid-template-rows 300ms var(--ux-ease),
+      row-gap 300ms var(--ux-ease);
+  }
+
+  .pf-cal-shell.is-side-open {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+    row-gap: 12px;
+  }
+
+  .pf-cal-side-rail {
+    position: static;
+    min-height: 0;
+  }
+
+  .pf-cal-side-inner {
+    width: 100%;
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+/* Cham do nhip thoi gian thuc tren truc gio Hom nay */
+@keyframes pfNowPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--pf-danger) 42%, transparent);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--pf-danger) 0%, transparent);
+    transform: scale(1.06);
+  }
+}
+
+.pf-now-dot-pulse {
+  animation: pfNowPulse 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1575,6 +1664,9 @@ html {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+  .pf-now-dot-pulse {
+    animation: none !important;
   }
   .u435-pb {
     display: none;
@@ -1595,11 +1687,6 @@ html {
   .pf-donut-done-circle::before {
     display: none;
   }
-}
-
-/* Chuan in PDF A4 Executive (PD2) */
-.pf-print-only {
-  display: none;
 }
 
 @media print {
@@ -1623,8 +1710,5 @@ html {
   }
   .pf-shell {
     padding: 0 !important;
-  }
-  .pf-print-only {
-    display: flex !important;
   }
 }

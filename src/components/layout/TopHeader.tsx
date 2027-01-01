@@ -1,7 +1,5 @@
-// Thanh dau cua so toi gian: Logo IC1, Command Palette Ctrl+K, Spotlight, XP, VI/EN, Dem, Cai dat
+// Thanh dau cua so toi gian: Logo IC1, Command Palette Ctrl+K, VI/EN, Dem, Cai dat
 import {
-  Bolt,
-  CupStar,
   Magnifer,
   Moon,
   Settings,
@@ -14,10 +12,8 @@ import { IosSwitch } from "../uiverse/IosSwitch";
 export function TopHeader() {
   const {
     settings,
-    extras,
     updateSettings,
     setPaletteOpen,
-    setSpotlightOpen,
     setSettingsOpen,
   } = usePlanFlowStore();
 
@@ -81,31 +77,6 @@ export function TopHeader() {
 
         {/* Cum tien ich ben phai */}
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setSpotlightOpen(true)}
-            title="Ghi nhanh toàn cục (Ctrl+Shift+Space)"
-            className="flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold"
-            style={{
-              backgroundColor: "var(--pf-accent-soft)",
-              color: "var(--pf-accent)",
-            }}
-          >
-            <Bolt weight="BoldDuotone" size={15} color="var(--pf-accent)" />
-            <span>{tr(settings.language, "header.spotlight")}</span>
-          </button>
-
-          <span
-            className="pf-mono hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold sm:inline-flex"
-            style={{
-              backgroundColor: "var(--pf-accent-soft)",
-              color: "var(--pf-accent)",
-            }}
-          >
-            <CupStar weight="BoldDuotone" size={14} color="var(--pf-accent)" />
-            Lv.{Math.floor(extras.xp / 100)} • {extras.xp} XP
-          </span>
-
           <button
             type="button"
             onClick={() =>

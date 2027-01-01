@@ -14,7 +14,6 @@ export function AiBottomDock() {
     openSettingsAt,
     latestReview,
     dayTasks,
-    settings,
     aiConfig,
     aiTokenUsage,
     extras,
@@ -44,9 +43,10 @@ export function AiBottomDock() {
     return () => document.removeEventListener("click", onDocClick);
   }, [aiDockOpen, setAiDockOpen]);
 
-  const totalMins = dayTasks.reduce((s, t) => s + (t.estimate_minutes ?? 30), 0);
-  const cap = settings.daily_capacity_minutes;
-  const score = latestReview?.score_0_100 ?? (totalMins > cap ? 64 : 88);
+  const remainingCount = dayTasks.filter(
+    (t) => t.status !== "done" && t.status !== "archived",
+  ).length;
+  const score = latestReview?.score_0_100 ?? 88;
   const scoreColor =
     score >= 80 ? "var(--pf-success)" : score >= 65 ? "var(--pf-accent)" : "var(--pf-danger)";
   const suggestions = latestReview?.suggestions ?? [];
@@ -149,7 +149,7 @@ export function AiBottomDock() {
               dangerouslySetInnerHTML={{
                 __html: markdownToSafeHtml(
                   latestReview?.summary_md ??
-                    `Tải hôm nay hiện ở mức **${totalMins}/${cap}m**. Bấm **Đánh giá lại** để Rust Heuristic chấm điểm chi tiết và kiểm tra rủi ro Mốc.`,
+                    `Hôm nay còn **${remainingCount} việc** chưa xong. Bấm **Đánh giá lại** để Trợ lý AI rà soát lịch trình và rủi ro Mốc.`,
                 ),
               }}
             />
@@ -240,7 +240,7 @@ export function AiBottomDock() {
                     thoughts={
                       (loadingAi || lastDockThought === "review")
                         ? [
-                            `Rà soát ${dayTasks.length} đầu việc hôm nay (${totalMins}/${cap}m)`,
+                            `Rà soát ${dayTasks.length} đầu việc hôm nay (${remainingCount} chưa xong)`,
                             "Đối chiếu hạn các mốc quan trọng và khóa thủ công (BR-002)",
                             `Chấm điểm cân bằng và gợi ý điều chỉnh qua ${providerLabel}`,
                           ]

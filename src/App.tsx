@@ -77,7 +77,6 @@ function MainApp() {
     aiDockOpen,
     setAiDockOpen,
     setPaletteOpen,
-    setSpotlightOpen,
     setSettingsOpen,
   } = usePlanFlowStore();
 
@@ -122,22 +121,18 @@ function MainApp() {
       } else if (e.ctrlKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setAiDockOpen(!aiDockOpen);
-      } else if (e.ctrlKey && e.shiftKey && e.code === "Space") {
-        e.preventDefault();
-        setSpotlightOpen(true);
       } else if (e.ctrlKey && e.key === ",") {
         e.preventDefault();
         setSettingsOpen(true);
       } else if (e.key === "Escape") {
         setPaletteOpen(false);
-        setSpotlightOpen(false);
         setSettingsOpen(false);
         setAiDockOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [aiDockOpen, setAiDockOpen, setPaletteOpen, setSettingsOpen, setSpotlightOpen]);
+  }, [aiDockOpen, setAiDockOpen, setPaletteOpen, setSettingsOpen]);
 
   return (
     <div className="pf-ruled-canvas flex min-h-full flex-col">
