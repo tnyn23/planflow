@@ -27,19 +27,6 @@ export const PRIORITY_META = [
   { id: "P4" as const, label: "P4 · Thấp", color: "var(--pf-p4)" },
 ];
 
-export const PRESET_TAGS = [
-  "doan",
-  "thuctap",
-  "hop",
-  "quantrong",
-  "taichinh",
-  "suckhoe",
-  "giadinh",
-  "phoi-hop",
-  "canhan",
-  "dondep",
-];
-
 export const LOCK_LABELS: Record<string, string> = {
   priority: "Ưu tiên",
   category: "Nhóm",
@@ -469,13 +456,6 @@ export function buildCompactPages(current: number, total: number): (number | "..
   return result;
 }
 
-export const MILESTONE_KIND_META: Record<string, { label: string; color: string }> = {
-  deadline: { label: "Hạn chót", color: "#e05a5a" },
-  okr: { label: "Mục tiêu chính", color: "#4f93d2" },
-  learning: { label: "Học tập", color: "#2f9e66" },
-  annual: { label: "Sự kiện năm", color: "#d98a3c" },
-};
-
 // Tinh nhan dem nguoc ngan gon va muc canh bao cho Moc han chot
 export function describeCountdown(
   targetIso: string,
@@ -498,4 +478,80 @@ export function describeCountdown(
   if (diffDays === 0) return { text: "Hôm nay", tone: "danger" };
   if (diffDays <= 3) return { text: `Còn ${diffDays} ngày`, tone: "warn" };
   return { text: `Còn ${diffDays} ngày`, tone: "muted" };
+}
+
+export interface FiveAreaStat {
+  id: TaskCategory;
+  label: string;
+  color: string;
+  total: number;
+  done: number;
+  pct: number;
+}
+
+// Tinh ty le hoan thanh thuc te cua 5 mang tu TASK_CATEGORIES (bo qua viec da luu tru)
+export function computeFiveAreaBalance(
+  tasks: readonly { category: string; status: string }[],
+): { areas: FiveAreaStat[]; lowestArea: FiveAreaStat | null } {
+  const active = tasks.filter((t) => t.status !== "archived");
+  const areas: FiveAreaStat[] = TASK_CATEGORIES.map((cat) => {
+    const items = active.filter((t) => t.category === cat.id);
+    const done = items.filter((t) => t.status === "done").length;
+    const total = items.length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return {
+      id: cat.id,
+      label: cat.label,
+      color: cat.color,
+      total,
+      done,
+      pct,
+    };
+  });
+  const withTasks = areas.filter((a) => a.total > 0);
+  const lowestArea =
+    withTasks.length > 0
+      ? withTasks.reduce((min, cur) => (cur.pct < min.pct ? cur : min))
+      : null;
+  return { areas, lowestArea };
+}
+
+export interface SevenDayBarStat {
+  iso: string;
+  dow: string;
+  dayNum: number;
+  total: number;
+  done: number;
+  pct: number;
+  isToday: boolean;
+}
+
+// Sinh thong ke nhip do 7 ngay (T2..CN) cua tuan chua todayIso
+export function buildSevenDayRhythm(
+  tasks: readonly { planned_date: string | null; status: string }[],
+  todayIso: string,
+): SevenDayBarStat[] {
+  const [y, m, d] = todayIso.split("-").map(Number);
+  const base = new Date(y || 2027, (m || 1) - 1, d || 1);
+  const monOffset = (base.getDay() + 6) % 7;
+  const dowLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+  const active = tasks.filter((t) => t.status !== "archived");
+
+  return Array.from({ length: 7 }, (_, i) => {
+    const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() - monOffset + i);
+    const iso = isoFromYmd(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    const dayItems = active.filter((t) => t.planned_date === iso);
+    const total = dayItems.length;
+    const done = dayItems.filter((t) => t.status === "done").length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return {
+      iso,
+      dow: dowLabels[i],
+      dayNum: dt.getDate(),
+      total,
+      done,
+      pct,
+      isToday: iso === todayIso,
+    };
+  });
 }

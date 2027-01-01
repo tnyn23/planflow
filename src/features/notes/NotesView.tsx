@@ -3,13 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  BookBookmark,
   Camera,
   CheckCircle,
   DocumentText,
   MagicStick3,
   Microphone3,
   Pin,
+  Restart,
   Upload,
 } from "../../components/icons/SolarIcons";
 import { AiSpinner, AiThinkingText } from "../../components/ui/AiLoadingBar";
@@ -39,6 +39,25 @@ import {
 } from "../../lib/helpers";
 import { formatApiError, ipc, isTauriRuntime, openUrlExternally } from "../../lib/ipc";
 import { formatLocalIsoDate, NoteItem, usePlanFlowStore } from "../../store/usePlanFlowStore";
+
+function LinkChainIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </svg>
+  );
+}
 
 export function NotesView() {
   const {
@@ -74,9 +93,10 @@ export function NotesView() {
       recordings: [],
     };
 
-  const [bcExpanded, setBcExpanded] = useState(false);
   const [noteListOpen, setNoteListOpen] = useState(!noteAiOpen);
   const [linksDrawerOpen, setLinksDrawerOpen] = useState(false);
+  const [sheetMenuOpen, setSheetMenuOpen] = useState(false);
+  const [sheetMenuAlign, setSheetMenuAlign] = useState<"right" | "left">("right");
   const [visibleNoteLimit, setVisibleNoteLimit] = useState(40);
   const [noteSearch, setNoteSearch] = useState("");
   const [noteKindFilter, setNoteKindFilter] = useState<"all" | NoteKind>("all");
@@ -112,6 +132,7 @@ export function NotesView() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const noteSearchRef = useRef<HTMLInputElement | null>(null);
+  const sheetMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Lang nghe nut "Kho Ghi chu" tu Sidebar: mo cot danh sach va focus o tim kiem
   useEffect(() => {
@@ -125,16 +146,26 @@ export function NotesView() {
     return () => window.removeEventListener("planflow:open-notes-library", onOpenLibrary);
   }, []);
 
-  // Dong Drawer Link hoac Lightbox bang phim Escape
+  // Dong menu ..., Drawer Link hoac Lightbox bang phim Escape / bam ra ngoai
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (lightbox) setLightbox(null);
+      if (sheetMenuOpen) setSheetMenuOpen(false);
+      else if (lightbox) setLightbox(null);
       else if (linksDrawerOpen) setLinksDrawerOpen(false);
     };
+    const onMouseDown = (e: MouseEvent) => {
+      if (sheetMenuOpen && sheetMenuRef.current && !sheetMenuRef.current.contains(e.target as Node)) {
+        setSheetMenuOpen(false);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightbox, linksDrawerOpen]);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [sheetMenuOpen, lightbox, linksDrawerOpen]);
 
   useEffect(() => {
     setHasAiThought(false);
@@ -533,7 +564,22 @@ export function NotesView() {
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const items = Array.from(e.clipboardData.items);
     const img = items.find((it) => it.type.startsWith("image/"));
-    if (!img) return;
+    if (!img) {
+      const htmlData = e.clipboardData.getData("text/html");
+      const textData = e.clipboardData.getData("text/plain");
+      if (htmlData || textData) {
+        e.preventDefault();
+        const cleanHtml = htmlData
+          ? sanitizeNoteHtml(htmlData)
+          : escapeHtml(textData).replace(/\r?\n/g, "<br>");
+        document.execCommand("insertHTML", false, cleanHtml);
+        if (editorRef.current) {
+          const el = editorRef.current;
+          updateActiveNote((n) => ({ ...n, html: sanitizeNoteHtml(el.innerHTML), body: el.innerText }));
+        }
+      }
+      return;
+    }
     e.preventDefault();
     const f = img.getAsFile();
     if (!f) return;
@@ -773,7 +819,8 @@ export function NotesView() {
   };
 
   const promoteAiToMain = () => {
-    const finalHtml = aiEditorRef.current?.innerHTML ?? note.aiDraftHtml ?? "";
+    const rawHtml = aiEditorRef.current?.innerHTML ?? note.aiDraftHtml ?? "";
+    const finalHtml = sanitizeNoteHtml(rawHtml);
     const finalBody = aiEditorRef.current?.innerText ?? note.body;
     if (!finalHtml.trim()) return;
     updateActiveNote(
@@ -789,7 +836,8 @@ export function NotesView() {
   };
 
   const appendAiToMain = () => {
-    const addHtml = aiEditorRef.current?.innerHTML ?? note.aiDraftHtml ?? "";
+    const rawHtml = aiEditorRef.current?.innerHTML ?? note.aiDraftHtml ?? "";
+    const addHtml = sanitizeNoteHtml(rawHtml);
     const addBody = aiEditorRef.current?.innerText ?? "";
     if (!addHtml.trim()) return;
     updateActiveNote(
@@ -912,7 +960,10 @@ export function NotesView() {
   const mySheet = (
     <div
       className={`pf-sticky-sheet pf-paper-${note.paper} flex min-w-0 flex-col`}
-      style={dragOver ? { outline: "2px dashed var(--pf-accent)", outlineOffset: "2px" } : undefined}
+      style={{
+        overflow: "visible",
+        ...(dragOver ? { outline: "2px dashed var(--pf-accent)", outlineOffset: "2px" } : {}),
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);
@@ -929,10 +980,37 @@ export function NotesView() {
       }}
     >
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-t-[14.5px] border-b px-3 py-2"
         style={{ backgroundColor: "var(--paper-head)", borderColor: "var(--paper-border)" }}
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setNoteListOpen((v) => !v)}
+            aria-expanded={noteListOpen}
+            title={noteListOpen ? "Ẩn danh sách ghi chú" : `Mở danh sách ghi chú (${extras.notes.length})`}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition-colors"
+            style={
+              noteListOpen
+                ? {
+                    backgroundColor: "var(--pf-accent-soft)",
+                    color: "var(--pf-accent)",
+                    border: "1px solid transparent",
+                  }
+                : {
+                    backgroundColor: "rgba(255,255,255,0.72)",
+                    color: "var(--pf-text)",
+                    border: "1px solid rgba(0,0,0,0.1)",
+                  }
+            }
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2.5" />
+              <path d="M9 4v16" />
+            </svg>
+            {!noteListOpen && <span>Danh sách</span>}
+          </button>
+
           <span
             className="rounded-md px-2 py-0.5 text-[11px] font-bold"
             style={{ backgroundColor: "rgba(255,255,255,0.65)" }}
@@ -975,7 +1053,7 @@ export function NotesView() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {note.prevBackup && (
             <button
               type="button"
@@ -996,34 +1074,164 @@ export function NotesView() {
           )}
           <button
             type="button"
-            disabled={aiRewriting}
-            onClick={() => regenerateAi()}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-bold disabled:opacity-65"
-            style={{ backgroundColor: "rgba(139,92,246,0.16)", color: "#7c3aed" }}
+            onClick={() => setLinksDrawerOpen(true)}
+            title={`Link tham khảo (${currentNoteReadings.length})`}
+            aria-label={`Mở Link tham khảo (${currentNoteReadings.length})`}
+            className="relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg hover:bg-black/5"
+            style={{
+              backgroundColor: "rgba(255,255,255,0.72)",
+              border: "1px solid rgba(0,0,0,0.08)",
+              color: "var(--pf-text)",
+            }}
           >
-            {aiRewriting ? (
-              <AiSpinner size={13} />
-            ) : (
-              <MagicStick3 weight="BoldDuotone" size={14} color="#7c3aed" />
+            <LinkChainIcon size={14} />
+            {currentNoteReadings.length > 0 && (
+              <span
+                className="pf-mono absolute -right-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[8.5px] font-extrabold leading-none"
+                style={{
+                  backgroundColor: "var(--pf-card)",
+                  color: "var(--pf-text)",
+                  border: "1px solid var(--pf-border)",
+                }}
+              >
+                {currentNoteReadings.length}
+              </span>
             )}
-            {aiRewriting ? "Đang xử lý..." : noteAiOpen ? "Tạo lại gợi ý" : "AI chia dòng"}
           </button>
           <button
             type="button"
-            onClick={() => togglePinNote(note.id)}
-            title={pinnedNoteId === note.id ? "Bỏ ghim nổi" : "Ghim nổi góc màn hình"}
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg"
+            disabled={aiRewriting}
+            onClick={() => {
+              setNoteListOpen(false);
+              regenerateAi();
+            }}
+            title="Tạo lại gợi ý AI cho ghi chú này"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-bold hover:opacity-90 disabled:opacity-65"
             style={{
-              backgroundColor:
-                pinnedNoteId === note.id ? "var(--pf-accent-soft)" : "transparent",
+              backgroundColor: "rgba(139,92,246,0.12)",
+              color: "#7c3aed",
+              border: "1px solid rgba(139,92,246,0.22)",
             }}
           >
-            <Pin
-              weight="BoldDuotone"
-              size={15}
-              color={pinnedNoteId === note.id ? "var(--pf-accent)" : "#5c564b"}
-            />
+            <Restart weight="BoldDuotone" size={12} color="currentColor" />
+            <span>Tạo lại gợi ý</span>
           </button>
+          <button
+            type="button"
+            disabled={aiRewriting}
+            onClick={() => {
+              if (!noteAiOpen) {
+                setNoteAiOpen(true);
+                setNoteListOpen(false);
+                if (!note.aiDraftHtml) regenerateAi();
+              } else {
+                setNoteAiOpen(false);
+              }
+            }}
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-bold disabled:opacity-65"
+            style={
+              noteAiOpen
+                ? { backgroundColor: "#7c3aed", color: "#fff" }
+                : { backgroundColor: "rgba(139,92,246,0.16)", color: "#7c3aed" }
+            }
+          >
+            {aiRewriting ? (
+              <AiSpinner size={12} />
+            ) : (
+              <MagicStick3 weight="BoldDuotone" size={13} color={noteAiOpen ? "#fff" : "#7c3aed"} />
+            )}
+            <span>{aiRewriting ? "Đang xử lý..." : "AI 2 cột"}</span>
+          </button>
+
+          <div ref={sheetMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                if (!sheetMenuOpen && sheetMenuRef.current) {
+                  const btnRect = sheetMenuRef.current.getBoundingClientRect();
+                  const sheetEl = sheetMenuRef.current.closest(".pf-sticky-sheet");
+                  const minLeft = sheetEl ? sheetEl.getBoundingClientRect().left : 0;
+                  setSheetMenuAlign(btnRect.right - minLeft < 224 ? "left" : "right");
+                }
+                setSheetMenuOpen((v) => !v);
+              }}
+              aria-expanded={sheetMenuOpen}
+              aria-label="Thêm thao tác ghi chú"
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg hover:bg-black/5"
+              style={{
+                backgroundColor: sheetMenuOpen ? "rgba(0,0,0,0.08)" : "transparent",
+                color: "var(--pf-text)",
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.8" />
+                <circle cx="12" cy="12" r="1.8" />
+                <circle cx="19" cy="12" r="1.8" />
+              </svg>
+            </button>
+            {sheetMenuOpen && (
+              <div
+                role="menu"
+                className={`pf-popover-enter absolute top-[calc(100%+6px)] z-50 flex w-[212px] flex-col gap-0.5 rounded-xl p-1.5 shadow-xl ${
+                  sheetMenuAlign === "left" ? "left-0" : "right-0"
+                }`}
+                style={{
+                  backgroundColor: "var(--pf-card)",
+                  border: "1px solid var(--pf-border)",
+                }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSheetMenuOpen(false);
+                    ensureDailyNoteToday(true);
+                  }}
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] font-semibold hover:bg-black/5"
+                >
+                  <DocumentText weight="BoldDuotone" size={14} color="#3f8f5f" />
+                  Nhật ký hôm nay
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSheetMenuOpen(false);
+                    togglePinNote(note.id);
+                  }}
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] font-semibold hover:bg-black/5"
+                >
+                  <Pin weight="BoldDuotone" size={14} color={pinnedNoteId === note.id ? "var(--pf-accent)" : "#5c564b"} />
+                  {pinnedNoteId === note.id ? "Bỏ ghim nổi" : "Ghim nổi góc màn hình"}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSheetMenuOpen(false);
+                    setLinksDrawerOpen(true);
+                  }}
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] font-semibold hover:bg-black/5"
+                >
+                  <LinkChainIcon size={14} />
+                  Link tham khảo ({currentNoteReadings.length})
+                </button>
+                <div className="my-1 h-[1px]" style={{ backgroundColor: "var(--pf-border)" }} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setSheetMenuOpen(false);
+                    deleteActiveNote();
+                  }}
+                  className="flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[11.5px] font-bold hover:bg-black/5"
+                  style={{ color: "var(--pf-danger)" }}
+                >
+                  Xóa ghi chú
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1615,19 +1823,13 @@ export function NotesView() {
       : extras.readingList.map((r, realIdx) => ({ r, realIdx }));
 
   return (
-    <div
-      className={
-        noteListOpen
-          ? "grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[288px_minmax(0,1fr)]"
-          : "grid grid-cols-1"
-      }
-    >
-      {/* Cot danh sach Ghi chu ben trai (Kieu 1 Master-Detail) */}
-      {noteListOpen && (
+    <div className={`pf-notes-shell ${noteListOpen ? "is-list-open" : ""}`}>
+      {/* Cot danh sach Ghi chu ben trai (luon mount de truot mo/dong muot 2 chieu) */}
+      <div className="pf-notes-rail" aria-hidden={!noteListOpen}>
         <aside
           id="sec-notes-list"
           aria-label="Kho Ghi chú"
-          className="pf-card pf-note-swap flex flex-col gap-2.5 p-3 lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-100px)]"
+          className="pf-card pf-notes-rail-inner flex flex-col gap-2.5 p-3"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold">
@@ -1640,24 +1842,37 @@ export function NotesView() {
                 {filteredNotes.length}
               </span>
             </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={createNote}
-                className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold"
-                style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
-              >
-                + Mới
-              </button>
-              <button
-                type="button"
-                onClick={() => setNoteListOpen(false)}
-                className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-semibold"
-                style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
-              >
-                Ẩn
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setNoteListOpen(false)}
+              className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-semibold"
+              style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
+            >
+              Ẩn
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={createNote}
+              className="h-8 cursor-pointer rounded-xl text-[11.5px] font-bold"
+              style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
+            >
+              + Mới
+            </button>
+            <button
+              type="button"
+              onClick={() => ensureDailyNoteToday(true)}
+              className="h-8 cursor-pointer rounded-xl text-[11.5px] font-bold"
+              style={{
+                backgroundColor: "var(--pf-card)",
+                border: "1px solid var(--pf-border)",
+                color: "var(--pf-text)",
+              }}
+            >
+              Hôm nay
+            </button>
           </div>
 
           <input
@@ -1845,132 +2060,10 @@ export function NotesView() {
             )}
           </div>
         </aside>
-      )}
+      </div>
 
-      {/* Cot lam viec chinh ben phai */}
+      {/* Cot lam viec chinh ben phai (Cach 3: khong con thanh noi phia tren) */}
       <div className="flex min-w-0 flex-col gap-3.5">
-        {/* Topbar + #415 Folding Breadcrumb */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setNoteListOpen((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors"
-              style={
-                noteListOpen
-                  ? { backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }
-                  : { backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }
-              }
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="2.5" />
-                <path d="M9 4v16" />
-              </svg>
-              Danh sách ({extras.notes.length})
-            </button>
-
-            <nav
-              aria-label="Breadcrumb"
-              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
-              style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
-            >
-              <button
-                type="button"
-                onClick={() => setBcExpanded(false)}
-                className="cursor-pointer rounded px-1.5 py-0.5 font-semibold"
-                style={{ color: "var(--pf-muted)" }}
-              >
-                Trang chủ
-              </button>
-              {!bcExpanded ? (
-                <>
-                  <span style={{ color: "var(--pf-muted)" }}>›</span>
-                  <button
-                    type="button"
-                    onClick={() => setBcExpanded(true)}
-                    className="cursor-pointer rounded px-1.5 py-0.5 font-extrabold"
-                    style={{ color: "var(--pf-muted)" }}
-                  >
-                    …
-                  </button>
-                </>
-              ) : (
-                note.path.slice(1, 3).map((seg) => (
-                  <span key={seg} className="inline-flex items-center gap-1">
-                    <span style={{ color: "var(--pf-muted)" }}>›</span>
-                    <span className="font-semibold" style={{ color: "var(--pf-muted)" }}>
-                      {seg}
-                    </span>
-                  </span>
-                ))
-              )}
-              <span style={{ color: "var(--pf-muted)" }}>›</span>
-              <span className="max-w-[200px] truncate font-bold">{note.title}</span>
-            </nav>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => ensureDailyNoteToday(true)}
-              className="cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold"
-              style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-text)" }}
-            >
-              Nhật ký hôm nay
-            </button>
-            <button
-              type="button"
-              onClick={() => setLinksDrawerOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold"
-              style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
-            >
-              <BookBookmark weight="BoldDuotone" size={14} color="#4f93d2" />
-              Link ({currentNoteReadings.length}/{extras.readingList.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !noteAiOpen;
-                setNoteAiOpen(next);
-                if (next) setNoteListOpen(false);
-              }}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold"
-              style={
-                noteAiOpen
-                  ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                  : { backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }
-              }
-            >
-              <MagicStick3
-                weight="BoldDuotone"
-                size={14}
-                color={noteAiOpen ? "#fff" : "#7c3aed"}
-              />
-              So sánh AI 2 cột
-            </button>
-            <button
-              type="button"
-              onClick={createNote}
-              className="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold"
-              style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
-            >
-              + Ghi chú mới
-            </button>
-            <button
-              type="button"
-              onClick={deleteActiveNote}
-              title="Xóa ghi chú đang mở (có Hoàn tác)"
-              className="cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold"
-              style={{
-                backgroundColor: "color-mix(in srgb, var(--pf-danger) 12%, transparent)",
-                color: "var(--pf-danger)",
-              }}
-            >
-              Xóa
-            </button>
-          </div>
-        </div>
-
         {/* Khu soan thao: 2 cot song song (items-start de khong bi keo dai theo nhau) */}
         <div
           className={`grid gap-3.5 ${
@@ -2017,8 +2110,8 @@ export function NotesView() {
       >
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-sm font-bold">
-            <BookBookmark weight="BoldDuotone" size={16} color="#4f93d2" />
-            Link tham khảo ({extras.readingList.length})
+            <LinkChainIcon size={16} />
+            Link tham khảo ({readScope === "current" ? currentNoteReadings.length : extras.readingList.length})
           </span>
           <div className="flex items-center gap-1.5">
             <button
