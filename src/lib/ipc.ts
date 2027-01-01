@@ -224,6 +224,50 @@ export const ipc = {
     invoke<void>("converter_open_in_explorer", { path }),
   donutHide: () => invoke<void>("donut_hide"),
   donutSetBusy: (busy: boolean) => invoke<void>("donut_set_busy", { busy }),
+  meetingListWindows: () => invoke<CapturableWindowDto[]>("meeting_list_windows"),
+  meetingListScreens: () => invoke<CapturableScreenDto[]>("meeting_list_screens"),
+  meetingGetStatus: () => invoke<MeetingRecordingStatusDto>("meeting_get_status"),
+  meetingStartAppRecording: (args: {
+    pid: number;
+    windowTitle: string;
+    mode: "audio" | "video";
+    includeMic: boolean;
+    autoStopMins: number;
+    silenceStopMins: number;
+  }) => invoke<MeetingRecordingStatusDto>("meeting_start_app_recording", args),
+  meetingStartScreenRecording: (args: {
+    screenName: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    mode: "audio" | "video";
+    includeSystemAudio: boolean;
+    includeMic: boolean;
+    autoStopMins: number;
+    silenceStopMins: number;
+  }) => invoke<MeetingRecordingStatusDto>("meeting_start_screen_recording", args),
+  meetingStopAppRecording: () => invoke<MeetingStopResultDto>("meeting_stop_app_recording"),
+  meetingProcessRecording: (request: MeetingProcessRequest) =>
+    invoke<MeetingRecordDto>("meeting_process_recording", { request }),
+  meetingListRecords: () => invoke<MeetingRecordDto[]>("meeting_list_records"),
+  meetingDeleteRecord: (id: string) => invoke<void>("meeting_delete_record", { id }),
+  meetingExportDocx: (record: MeetingRecordDto) =>
+    invoke<ConvertFileResultDto>("meeting_export_docx", { record }),
+  meetingOpenExtensionFolder: () => invoke<string>("meeting_open_extension_folder"),
+  meetingGetExtensionInfo: () => invoke<ExtensionInfoDto>("meeting_get_extension_info"),
+  meetingReprocessRecord: (args: {
+    id: string;
+    industryContext: string;
+    customInstructions: string;
+  }) => invoke<MeetingRecordDto>("meeting_reprocess_record", args),
+  meetingStopTabRecording: () => invoke<void>("meeting_stop_tab_recording"),
+  meetingSetIncludeMic: (enabled: boolean) =>
+    invoke<boolean>("meeting_set_include_mic", { enabled }),
+  meetingGetMediaUrl: (mediaPath: string) =>
+    invoke<string | null>("meeting_get_media_url", { mediaPath }),
+  meetingRenameRecord: (id: string, title: string) =>
+    invoke<MeetingRecordDto>("meeting_rename_record", { id, title }),
 };
 
 // Mo lien ket ngoai bang trinh duyet mac dinh tren Windows khi chay Tauri WebView2
@@ -410,6 +454,106 @@ export interface CreateLearningExampleRequest {
   input_text: string;
   ai_output: string;
   user_output: string;
+}
+
+export interface CapturableWindowDto {
+  pid: number;
+  process_name: string;
+  title: string;
+  app_kind: string;
+}
+
+export interface CapturableScreenDto {
+  index: number;
+  name: string;
+  primary: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  thumbnail_data_url: string | null;
+}
+
+export interface ExtensionInfoDto {
+  folder_path: string | null;
+  exists: boolean;
+}
+
+export interface MeetingRecordingStatusDto {
+  active: boolean;
+  source_kind: string;
+  title: string;
+  mode: string;
+  elapsed_secs: number;
+  audio_level: number;
+  extension_connected: boolean;
+  extension_recording: boolean;
+  extension_tab_title: string;
+  extension_elapsed_secs: number;
+  auto_stop_reason: string | null;
+  last_saved_path: string | null;
+}
+
+export interface MeetingStopResultDto {
+  file_path: string;
+  duration_secs: number;
+  size_bytes: number;
+  mode: string;
+  source_kind: string;
+  title: string;
+  auto_stop_reason: string | null;
+}
+
+export interface MeetingTranscriptSegmentDto {
+  timestamp: string;
+  speaker: string;
+  text: string;
+}
+
+export interface MeetingActionItemDto {
+  title: string;
+  owner: string;
+  due_date: string;
+  priority: string;
+}
+
+export interface MeetingTopicDetailDto {
+  time_range: string;
+  heading: string;
+  details: string;
+}
+
+export interface MeetingRecordDto {
+  id: string;
+  title: string;
+  created_at_iso: string;
+  duration_secs: number;
+  mode: "audio" | "video" | string;
+  source_kind: string;
+  source_label: string;
+  media_path: string | null;
+  detected_industry: string;
+  industry_input: string;
+  custom_instructions: string;
+  note_summary: string;
+  key_decisions: string[];
+  action_items: MeetingActionItemDto[];
+  detailed_topics: MeetingTopicDetailDto[];
+  transcript: MeetingTranscriptSegmentDto[];
+  provider_used: string;
+}
+
+export interface MeetingProcessRequest {
+  file_path?: string | null;
+  base64_data?: string | null;
+  file_name?: string | null;
+  title: string;
+  mode: "audio" | "video";
+  source_kind: "tab" | "app" | "screen" | "file";
+  source_label: string;
+  industry_context: string;
+  custom_instructions: string;
+  duration_secs?: number | null;
 }
 
 export function formatApiError(err: unknown): string {

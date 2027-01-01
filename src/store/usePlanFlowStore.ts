@@ -36,8 +36,8 @@ import {
   WorkItemDto,
 } from "../lib/ipc";
 
-export type ActiveTab = "dashboard" | "calendar" | "daily" | "weekly" | "notes" | "converter";
-export type SidebarGroupId = "dashboard" | "plan" | "notes" | "converter";
+export type ActiveTab = "dashboard" | "calendar" | "daily" | "weekly" | "notes" | "meetings" | "converter";
+export type SidebarGroupId = "dashboard" | "plan" | "notes" | "meetings" | "converter";
 export type SettingsTabId = "appearance" | "ai_connect" | "ai_train" | "data";
 
 export interface CalendarMarker {
@@ -257,25 +257,46 @@ function emptyExtras(): WorkspaceExtras {
 const EXTRAS_BLOB_KEY = "planflow_workspace_extras_v2";
 const BROWSER_FALLBACK_KEY = "planflow_browser_fallback_v2";
 
-async function loadWorkspaceExtras(today: string): Promise<WorkspaceExtras> {
-  try {
-    const raw = isTauriRuntime()
-      ? await ipc.workspaceGetBlob(EXTRAS_BLOB_KEY)
-      : localStorage.getItem(EXTRAS_BLOB_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<WorkspaceExtras>;
-      const base = emptyExtras();
-      return {
-        ...base,
-        ...parsed,
-        notes: parsed.notes && parsed.notes.length > 0 ? parsed.notes : base.notes,
-      };
+async function loadWorkspaceExtras(
+  today: string,
+): Promise<{ extras: WorkspaceExtras; ok: boolean; error?: string }> {
+  const retryDelays = isTauriRuntime() ? [120, 250, 400, 600] : [];
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      const raw = isTauriRuntime()
+        ? await ipc.workspaceGetBlob(EXTRAS_BLOB_KEY)
+        : localStorage.getItem(EXTRAS_BLOB_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<WorkspaceExtras>;
+        const base = emptyExtras();
+        return {
+          extras: {
+            ...base,
+            ...parsed,
+            notes: parsed.notes && parsed.notes.length > 0 ? parsed.notes : base.notes,
+          },
+          ok: true,
+        };
+      }
+      // Trong Tauri, du lieu khoi tao da duoc Rust nap 1 lan vao SQLite (src-tauri/src/seed.rs), khong fix cung o UI
+      return { extras: isTauriRuntime() ? emptyExtras() : defaultExtras(today), ok: true };
+    } catch (err) {
+      lastErr = err;
+      const delay = retryDelays[attempt];
+      if (delay !== undefined) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+      }
     }
-  } catch {
-    // Dung khung trong neu chua co blob
   }
-  // Trong Tauri, du lieu khoi tao da duoc Rust nap 1 lan vao SQLite (src-tauri/src/seed.rs), khong fix cung o UI
-  return isTauriRuntime() ? emptyExtras() : defaultExtras(today);
+
+  // Khong danh dau da nap khi loi IPC hoac JSON hong de tranh ghi de mat du lieu SQLite
+  return {
+    extras: isTauriRuntime() ? emptyExtras() : defaultExtras(today),
+    ok: false,
+    error: lastErr ? formatApiError(lastErr) : undefined,
+  };
 }
 
 async function persistWorkspaceExtras(extras: WorkspaceExtras): Promise<void> {
@@ -329,6 +350,7 @@ interface PlanFlowState {
   aiTokenUsage: AiTokenUsageDto;
   aiLearningExamples: AiLearningExampleDto[];
   extras: WorkspaceExtras;
+  extrasHydrated: boolean;
 
   loadingAi: boolean;
   aiChatLoading: boolean;
@@ -476,6 +498,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   },
   aiLearningExamples: [],
   extras: isTauriRuntime() ? emptyExtras() : defaultExtras(initialToday),
+  extrasHydrated: !isTauriRuntime(),
 
   loadingAi: false,
   aiChatLoading: false,
@@ -537,8 +560,21 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   bootstrap: async () => {
     const today = get().selectedDate;
     try {
-      const extras = await loadWorkspaceExtras(today);
-      set({ extras, activeNoteId: extras.notes[0]?.id ?? "n-1" });
+      const loaded = await loadWorkspaceExtras(today);
+      if (loaded.ok) {
+        set({
+          extras: loaded.extras,
+          activeNoteId: loaded.extras.notes[0]?.id ?? "n-1",
+          extrasHydrated: true,
+        });
+      } else {
+        set({
+          extrasHydrated: false,
+          errorBanner: loaded.error
+            ? `Không đọc được dữ liệu ghi chú từ SQLite — tạm khóa ghi để bảo vệ dữ liệu. (${loaded.error})`
+            : "Không đọc được dữ liệu ghi chú từ SQLite — tạm khóa ghi để bảo vệ dữ liệu.",
+        });
+      }
 
       if (isTauriRuntime()) {
         const settings = await ipc.settingsGet();
@@ -555,8 +591,8 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
           get().loadTrashAndSnapshots(),
           get().loadDesktopPrefs(),
         ]);
-        // Tu sinh nhat ky hom nay sau 08:00 neu chua co (RT3)
-        if (new Date().getHours() >= 8) {
+        // Chi tu sinh nhat ky hom nay sau 08:00 khi da nap xong du lieu that tu SQLite
+        if (loaded.ok && new Date().getHours() >= 8) {
           get().ensureDailyNoteToday(false);
         }
       } else {
@@ -602,8 +638,15 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
 
   reloadExtras: async () => {
     try {
-      const extras = await loadWorkspaceExtras(get().selectedDate);
-      set({ extras });
+      const loaded = await loadWorkspaceExtras(get().selectedDate);
+      if (loaded.ok) {
+        const curErr = get().errorBanner;
+        set({
+          extras: loaded.extras,
+          extrasHydrated: true,
+          errorBanner: curErr?.includes("tạm khóa ghi để bảo vệ dữ liệu") ? null : curErr,
+        });
+      }
     } catch {
       // Bo qua loi nen khi dong bo lai ghi chu
     }
@@ -1182,6 +1225,10 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   },
 
   mutateExtras: (updater, toastMsg, allowUndo = false) => {
+    // Khong cho ghi de xuong SQLite truoc khi bootstrap doc xong du lieu that (tranh race condition)
+    if (isTauriRuntime() && !get().extrasHydrated) {
+      return;
+    }
     const prev = get().extras;
     const next = updater(prev);
     set({ extras: next });
@@ -1213,8 +1260,13 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
     try {
       const res = await ipc.workspaceSeedStarterData(date);
-      const extras = await loadWorkspaceExtras(date);
-      set({ extras, activeNoteId: extras.notes[0]?.id ?? "n-blank", errorBanner: null });
+      const loaded = await loadWorkspaceExtras(date);
+      set({
+        extras: loaded.extras,
+        extrasHydrated: loaded.ok,
+        activeNoteId: loaded.extras.notes[0]?.id ?? "n-blank",
+        errorBanner: null,
+      });
       await get().refreshAll();
       playCrispPop(get().settings.sound_enabled);
       get().pushToast(
@@ -1310,10 +1362,11 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
     try {
       const res = await ipc.backupImportJson(jsonText);
-      const rawExtras = await loadWorkspaceExtras(get().selectedDate);
-      const safeExtras = normalizeExtras(rawExtras);
+      const loaded = await loadWorkspaceExtras(get().selectedDate);
+      const safeExtras = normalizeExtras(loaded.extras);
       set({
         extras: safeExtras,
+        extrasHydrated: loaded.ok,
         activeNoteId: safeExtras.notes[0].id,
         errorBanner: null,
       });

@@ -64,6 +64,7 @@ export function NotesView() {
     selectedDate,
     weekTasks,
     extras,
+    extrasHydrated,
     aiConfig,
     activeNoteId,
     pinnedNoteId,
@@ -202,7 +203,7 @@ export function NotesView() {
   }, []);
 
   useEffect(() => {
-    if (!noteAiOpen) return;
+    if (!extrasHydrated || !noteAiOpen) return;
     if (!note.aiDraftHtml) {
       const res = buildAiNoteSuggestion(note.body, noteAiMode);
       mutateExtras((p) => ({
@@ -214,7 +215,7 @@ export function NotesView() {
         ),
       }));
     }
-  }, [note.id, noteAiOpen, note.aiDraftHtml, note.body, noteAiMode, mutateExtras]);
+  }, [extrasHydrated, note.id, noteAiOpen, note.aiDraftHtml, note.body, noteAiMode, mutateExtras]);
 
   useEffect(() => {
     const safeDraft = note.aiDraftHtml ? sanitizeNoteHtml(note.aiDraftHtml) : "";

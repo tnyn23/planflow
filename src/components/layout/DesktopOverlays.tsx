@@ -121,6 +121,7 @@ export function DesktopOverlays() {
     { label: "Mở Tuần Eisenhower 2×2", fn: () => setActiveTab("weekly") },
     { label: "Mở Lịch, Âm lịch & Mốc hạn chót", fn: () => setActiveTab("calendar") },
     { label: "Mở Ghi chú, Ghi âm & AI chia dòng", fn: () => setActiveTab("notes") },
+    { label: "Mở Họp & Bóc băng (Tách âm 1 tab, xuất Word .docx)", fn: () => setActiveTab("meetings") },
     { label: "Mở Công cụ Đổi định dạng file (Word / Excel / PDF)", fn: () => setActiveTab("converter") },
     { label: "Chạy AI Đánh giá tải hôm nay", fn: () => void runAiReview() },
     {

@@ -37,6 +37,9 @@ const WeeklyView = lazy(() =>
 const NotesView = lazy(() =>
   import("./features/notes/NotesView").then((m) => ({ default: m.NotesView })),
 );
+const MeetingsView = lazy(() =>
+  import("./features/meetings/MeetingsView").then((m) => ({ default: m.MeetingsView })),
+);
 const ConverterView = lazy(() =>
   import("./features/converter/ConverterView").then((m) => ({ default: m.ConverterView })),
 );
@@ -138,34 +141,33 @@ function MainApp() {
     <div className="pf-ruled-canvas flex min-h-full flex-col">
       <TopHeader />
 
-      {errorBanner && (
-        <div
-          role="alert"
-          className="mx-auto mt-3 flex w-full max-w-[1420px] items-center justify-between gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
-          style={{
-            backgroundColor: "color-mix(in srgb, var(--pf-danger) 15%, var(--pf-card))",
-            border: "1px solid var(--pf-danger)",
-            color: "var(--pf-danger)",
-          }}
-        >
-          <span className="flex items-center gap-1.5">
-            <DangerTriangle weight="BoldDuotone" size={16} color="currentColor" />
-            {errorBanner}
-          </span>
-          <button
-            type="button"
-            onClick={clearError}
-            className="cursor-pointer"
-            aria-label="Đóng thông báo lỗi"
-          >
-            <CloseCircle weight="BoldDuotone" size={16} color="currentColor" />
-          </button>
-        </div>
-      )}
-
       <CollapsibleSidebar />
       <main className={`pf-shell ${sidebarRail ? "is-rail" : ""}`}>
         <div className="mx-auto max-w-[1220px] min-w-0">
+          {errorBanner && (
+            <div
+              role="alert"
+              className="mb-3 flex w-full items-center justify-between gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--pf-danger) 15%, var(--pf-card))",
+                border: "1px solid var(--pf-danger)",
+                color: "var(--pf-danger)",
+              }}
+            >
+              <span className="flex items-center gap-1.5">
+                <DangerTriangle weight="BoldDuotone" size={16} color="currentColor" />
+                {errorBanner}
+              </span>
+              <button
+                type="button"
+                onClick={clearError}
+                className="cursor-pointer"
+                aria-label="Đóng thông báo lỗi"
+              >
+                <CloseCircle weight="BoldDuotone" size={16} color="currentColor" />
+              </button>
+            </div>
+          )}
           <Suspense
             fallback={
               <div className="pf-card py-12 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
@@ -179,6 +181,7 @@ function MainApp() {
               {activeTab === "daily" && <DailyView />}
               {activeTab === "weekly" && <WeeklyView />}
               {activeTab === "notes" && <NotesView />}
+              {activeTab === "meetings" && <MeetingsView />}
               {activeTab === "converter" && <ConverterView />}
             </div>
           </Suspense>

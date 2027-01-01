@@ -5,7 +5,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import { PAPER_THEMES } from "../../lib/helpers";
 import { tr } from "../../lib/i18n";
 import { SidebarGroupId, usePlanFlowStore } from "../../store/usePlanFlowStore";
-import { Calendar, DocumentText, Restart, Settings, Widget2 } from "../icons/SolarIcons";
+import { Calendar, DocumentText, Microphone3, Restart, Settings, Widget2 } from "../icons/SolarIcons";
 
 interface SubLink {
   key: string;
@@ -58,9 +58,11 @@ export function CollapsibleSidebar() {
       ? "dashboard"
       : activeTab === "daily" || activeTab === "weekly" || activeTab === "calendar"
         ? "plan"
-        : activeTab === "converter"
-          ? "converter"
-          : "notes";
+        : activeTab === "meetings"
+          ? "meetings"
+          : activeTab === "converter"
+            ? "converter"
+            : "notes";
 
   // Sidebar luon giu co dinh toi da 3 ghi chu gan nhat (uu tien ghi chu dang mo), tranh bung tran khi co 1000+ ghi chu
   const sidebarNotes = (() => {
@@ -188,6 +190,17 @@ export function CollapsibleSidebar() {
             ]
           : []),
       ],
+    },
+    {
+      id: "meetings",
+      label: tr(settings.language, "nav.meetings"),
+      icon: Microphone3,
+      color: "#7c3aed",
+      subs: [],
+      onParentClick: () => {
+        setActiveTab("meetings");
+        setSidebarOpenGroup(null);
+      },
     },
     {
       id: "converter",

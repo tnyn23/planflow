@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildMeetingNoteHtml,
+  detectMeetingSourceKind,
+  formatMeetingClock,
+  formatMeetingDurationVi,
+  parseTimestampToSecs,
+} from "./meetings.ts";
+import {
   findDuplicateTaskInDay,
   findTimeboxConflict,
   inferPlannedDateFromText,
@@ -534,4 +541,47 @@ test("buildSevenDayRhythm builds Mon-Sun containing todayIso and computes daily 
   assert.equal(days[4].pct, 50);
   assert.equal(days[6].iso, "2027-01-03");
   assert.equal(days[6].dow, "CN");
+});
+
+test("meetings helpers format clocks, detect brand source icons, and escape note HTML", () => {
+  assert.equal(formatMeetingClock(0), "00:00:00");
+  assert.equal(formatMeetingClock(2538), "00:42:18");
+  assert.equal(formatMeetingClock(3725), "01:02:05");
+  assert.equal(parseTimestampToSecs("04:12"), 252);
+  assert.equal(parseTimestampToSecs("1:02:05"), 3725);
+  assert.equal(parseTimestampToSecs("invalid"), 0);
+
+  assert.equal(formatMeetingDurationVi(45), "45 giây");
+  assert.equal(formatMeetingDurationVi(2538), "42 phút 18 giây");
+  assert.equal(formatMeetingDurationVi(3720), "1 giờ 2 phút");
+
+  assert.equal(detectMeetingSourceKind("tab", "Google Meet (1 Tab)"), "meet");
+  assert.equal(detectMeetingSourceKind("app", "Zoom Workplace"), "zoom");
+  assert.equal(detectMeetingSourceKind("app", "Discord Voice"), "discord");
+  assert.equal(detectMeetingSourceKind("tab", "msedge"), "edge");
+  assert.equal(detectMeetingSourceKind("file", "recording.mp3"), "file");
+
+  const html = buildMeetingNoteHtml({
+    id: "m1",
+    title: "Họp <script>alert(1)</script>",
+    created_at_iso: "2027-01-01",
+    duration_secs: 600,
+    mode: "audio",
+    source_kind: "tab",
+    source_label: "Google Meet",
+    media_path: null,
+    detected_industry: "CNTT",
+    industry_input: "",
+    custom_instructions: "",
+    note_summary: "Tóm tắt ngắn gọn.",
+    key_decisions: ["Quyết định 1"],
+    action_items: [{ title: "Làm Chương 3", owner: "Bạn", due_date: "2027-01-03", priority: "P1" }],
+    detailed_topics: [],
+    transcript: [],
+    provider_used: "gemini",
+  });
+  assert.ok(!html.includes("<script>"));
+  assert.ok(html.includes("&lt;script&gt;"));
+  assert.ok(html.includes("CNTT (AI tự nhận)"));
+  assert.ok(html.includes("Làm Chương 3"));
 });

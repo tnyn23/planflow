@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { usePlanFlowStore } from "../../store/usePlanFlowStore";
-import { LockKeyhole, MagicStick3 } from "../../components/icons/SolarIcons";
+import { AugmentAiLogo } from "../../components/icons/BrandIcons";
+import { LockKeyhole } from "../../components/icons/SolarIcons";
 import { AiSpinner, AiThinkingText } from "../../components/ui/AiLoadingBar";
 import { MessageBoxInput } from "../../components/uiverse/MessageBoxInput";
 import { markdownToSafeHtml } from "../../lib/helpers";
@@ -76,7 +77,7 @@ export function AiBottomDock() {
             style={{ backgroundColor: "var(--pf-sidebar)", borderColor: "var(--pf-border)" }}
           >
             <div className="flex items-center gap-2">
-              <MagicStick3 weight="BoldDuotone" size={18} color="#7c3aed" />
+              <AugmentAiLogo size={18} className="text-[#7c3aed]" />
               <div>
                 <div className="flex items-center gap-1.5 text-[13px] font-bold leading-tight">
                   <span>Trợ lý AI</span>
@@ -321,7 +322,7 @@ export function AiBottomDock() {
           boxShadow: "0 12px 32px rgba(0,0,0,0.16)",
         }}
       >
-        <MagicStick3 weight="BoldDuotone" size={17} color="#7c3aed" />
+        <AugmentAiLogo size={17} className="text-[#7c3aed]" />
         <span className="text-xs font-bold">
           {aiConfig.provider === "offline"
             ? "Trợ lý AI"

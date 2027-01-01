@@ -78,11 +78,7 @@ export function QuickCaptureWindow() {
       : localStorage.getItem(EXTRAS_BLOB_KEY);
     let parsed: Partial<WorkspaceExtras> = {};
     if (raw) {
-      try {
-        parsed = JSON.parse(raw) as Partial<WorkspaceExtras>;
-      } catch {
-        parsed = {};
-      }
+      parsed = JSON.parse(raw) as Partial<WorkspaceExtras>;
     }
 
     const notes = Array.isArray(parsed.notes) ? [...parsed.notes] : [];
