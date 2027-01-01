@@ -35,6 +35,8 @@ pub struct DesktopPrefs {
     #[serde(default = "default_true")]
     pub ctrl_drag_donut: bool,
     #[serde(default)]
+    pub launch_at_login: bool,
+    #[serde(default)]
     pub active_shortcut: String,
 }
 
@@ -45,6 +47,7 @@ impl Default for DesktopPrefs {
             lead_minutes: 10,
             minimize_to_tray: true,
             ctrl_drag_donut: true,
+            launch_at_login: false,
             active_shortcut: String::new(),
         }
     }
@@ -319,6 +322,7 @@ mod tests {
             lead_minutes: 10,
             minimize_to_tray: true,
             ctrl_drag_donut: true,
+            launch_at_login: false,
             active_shortcut: String::new(),
         };
         let tasks = vec![

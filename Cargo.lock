@@ -2661,7 +2661,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "planflow"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "calamine",
@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "planflow-ai-review-application"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-ai-review-domain",
  "planflow-building-blocks-domain",
@@ -2704,14 +2704,14 @@ dependencies = [
 
 [[package]]
 name = "planflow-ai-review-domain"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
 ]
 
 [[package]]
 name = "planflow-ai-review-infrastructure"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-ai-review-application",
  "planflow-ai-review-domain",
@@ -2726,18 +2726,18 @@ dependencies = [
 
 [[package]]
 name = "planflow-architecture-tests"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "toml 0.8.23",
 ]
 
 [[package]]
 name = "planflow-building-blocks-domain"
-version = "0.1.0"
+version = "0.6.1"
 
 [[package]]
 name = "planflow-building-blocks-sqlite"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
  "rusqlite",
@@ -2745,7 +2745,7 @@ dependencies = [
 
 [[package]]
 name = "planflow-milestones-application"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
  "planflow-milestones-domain",
@@ -2754,14 +2754,14 @@ dependencies = [
 
 [[package]]
 name = "planflow-milestones-domain"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
 ]
 
 [[package]]
 name = "planflow-milestones-infrastructure"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
  "planflow-building-blocks-sqlite",
@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "planflow-settings-backup-application"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
  "planflow-settings-backup-domain",
@@ -2783,14 +2783,14 @@ dependencies = [
 
 [[package]]
 name = "planflow-settings-backup-domain"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
 ]
 
 [[package]]
 name = "planflow-settings-backup-infrastructure"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "keyring",
  "planflow-building-blocks-domain",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "planflow-tasks-application"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
  "planflow-tasks-domain",
@@ -2813,14 +2813,14 @@ dependencies = [
 
 [[package]]
 name = "planflow-tasks-domain"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
 ]
 
 [[package]]
 name = "planflow-tasks-infrastructure"
-version = "0.1.0"
+version = "0.6.1"
 dependencies = [
  "planflow-building-blocks-domain",
  "planflow-building-blocks-sqlite",

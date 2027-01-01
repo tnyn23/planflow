@@ -1,4 +1,5 @@
 // Composition Root cua PlanFlow Desktop (Tauri v2): noi 4 module Rust, System Tray, Global Shortcut (G1), Thong bao (G3), Converter va Donut Ctrl+Keo
+mod autostart;
 mod backup;
 mod commands;
 mod converter;
@@ -183,6 +184,12 @@ pub fn run() {
             let _ = tray_builder.build(app)?;
 
             app.manage(app_state);
+            // Khi khoi dong cung Windows co --minimized thi an cua so chinh xuong khay he thong
+            if std::env::args().any(|arg| arg == "--minimized") {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+            }
             reminders::spawn_reminder_loop(app.handle().clone());
             donut_trigger::spawn_donut_trigger_loop(app.handle().clone());
             Ok(())

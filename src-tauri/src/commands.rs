@@ -568,7 +568,9 @@ pub fn open_external_url(url: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn desktop_get_prefs(state: State<'_, AppState>) -> CmdResult<DesktopPrefs> {
-    Ok(reminders::load_desktop_prefs(&state))
+    let mut prefs = reminders::load_desktop_prefs(&state);
+    prefs.launch_at_login = crate::autostart::is_autostart_enabled();
+    Ok(prefs)
 }
 
 #[tauri::command]
@@ -576,6 +578,7 @@ pub fn desktop_save_prefs(
     state: State<'_, AppState>,
     prefs: DesktopPrefs,
 ) -> CmdResult<DesktopPrefs> {
+    crate::autostart::set_autostart_enabled(prefs.launch_at_login).map_err(ApiError::from)?;
     reminders::save_desktop_prefs(&state, prefs).map_err(ApiError::from)
 }
 

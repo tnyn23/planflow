@@ -344,6 +344,7 @@ export interface DesktopPrefsDto {
   lead_minutes: number;
   minimize_to_tray: boolean;
   ctrl_drag_donut: boolean;
+  launch_at_login: boolean;
   active_shortcut: string;
 }
 

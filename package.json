@@ -1,13 +1,14 @@
 {
   "name": "planflow",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.6.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "node --test src/lib/planflow.test.ts",
     "build": "vite build",
+    "build:installer": "tauri build",
     "tauri": "tauri"
   },
   "dependencies": {
