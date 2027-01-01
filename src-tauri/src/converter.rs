@@ -19,8 +19,10 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use planflow_building_blocks_domain::{DomainError, DomainResult};
 
 const MAX_EXTRACT_BYTES: usize = 20 * 1024 * 1024;
+const MAX_DOCX_XML_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_CONVERT_BYTES: usize = 25 * 1024 * 1024;
 const MAX_URL_IMAGE_BYTES: usize = 15 * 1024 * 1024;
+const MAX_IMAGE_REDIRECTS: usize = 3;
 const MAX_EXTRACT_CHARS: usize = 12_000;
 const MAX_SHEETS: usize = 5;
 const MAX_ROWS_PER_SHEET: usize = 80;
@@ -357,19 +359,28 @@ pub fn extract_docx_text_from_bytes(bytes: &[u8]) -> DomainResult<String> {
             format!("Khong mo duoc tep .docx: {err}"),
         )
     })?;
-    let mut doc_xml = archive.by_name("word/document.xml").map_err(|err| {
+    let doc_xml = archive.by_name("word/document.xml").map_err(|err| {
         DomainError::validation(
             "CONVERTER_DOCX_MISSING_XML",
             format!("Tep .docx thieu word/document.xml: {err}"),
         )
     })?;
     let mut xml = String::new();
-    doc_xml.read_to_string(&mut xml).map_err(|err| {
-        DomainError::validation(
-            "CONVERTER_DOCX_READ",
-            format!("Khong doc duoc noi dung .docx: {err}"),
-        )
-    })?;
+    doc_xml
+        .take(MAX_DOCX_XML_BYTES + 1)
+        .read_to_string(&mut xml)
+        .map_err(|err| {
+            DomainError::validation(
+                "CONVERTER_DOCX_READ",
+                format!("Khong doc duoc noi dung .docx: {err}"),
+            )
+        })?;
+    if u64::try_from(xml.len()).unwrap_or(u64::MAX) > MAX_DOCX_XML_BYTES {
+        return Err(DomainError::validation(
+            "CONVERTER_DOCX_TOO_LARGE",
+            "Noi dung word/document.xml vuot qua gioi han 10 MB.",
+        ));
+    }
 
     let mut out = String::new();
     let mut i = 0;
@@ -1285,6 +1296,7 @@ fn wrap_jpeg_as_pdf(jpeg: &[u8]) -> DomainResult<Vec<u8>> {
 
 #[cfg(target_os = "windows")]
 fn run_powershell_env(script: &str, input: &Path, output: &Path) -> DomainResult<()> {
+    use std::os::windows::process::CommandExt;
     let status = Command::new("powershell.exe")
         .args([
             "-NoProfile",
@@ -1296,6 +1308,7 @@ fn run_powershell_env(script: &str, input: &Path, output: &Path) -> DomainResult
         ])
         .env("PF_IN", input.as_os_str())
         .env("PF_OUT", output.as_os_str())
+        .creation_flags(0x0800_0000)
         .output()
         .map_err(|err| {
             DomainError::unexpected(
@@ -1365,17 +1378,21 @@ fn convert_with_libreoffice(
     out_dir: &Path,
     to_ext: &str,
 ) -> DomainResult<PathBuf> {
-    let status = Command::new(soffice)
-        .args(["--headless", "--convert-to", to_ext, "--outdir"])
+    let mut cmd = Command::new(soffice);
+    cmd.args(["--headless", "--convert-to", to_ext, "--outdir"])
         .arg(out_dir)
-        .arg(input)
-        .output()
-        .map_err(|err| {
-            DomainError::unexpected(
-                "LIBREOFFICE_SPAWN",
-                format!("Khong goi duoc LibreOffice: {err}"),
-            )
-        })?;
+        .arg(input);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let status = cmd.output().map_err(|err| {
+        DomainError::unexpected(
+            "LIBREOFFICE_SPAWN",
+            format!("Khong goi duoc LibreOffice: {err}"),
+        )
+    })?;
     if !status.status.success() {
         return Err(DomainError::unexpected(
             "LIBREOFFICE_FAILED",
@@ -1416,7 +1433,13 @@ pub fn convert_file(req: ConvertFileRequest) -> DomainResult<ConvertFileResultDt
         (p, None, parent, stem)
     } else if let (Some(name), Some(b64)) = (req.file_name.as_deref(), req.base64_data.as_deref()) {
         let bytes = decode_base64_payload(b64, MAX_CONVERT_BYTES)?;
-        let ext = file_ext_lower(name);
+        let raw_ext = file_ext_lower(name);
+        let ext: String = raw_ext
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(12)
+            .collect();
+        let safe_ext = if ext.is_empty() { "bin" } else { ext.as_str() };
         let stem = Path::new(name)
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -1425,7 +1448,7 @@ pub fn convert_file(req: ConvertFileRequest) -> DomainResult<ConvertFileResultDt
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("planflow_in_{nanos}.{ext}"));
+        let tmp = std::env::temp_dir().join(format!("planflow_in_{nanos}.{safe_ext}"));
         fs::write(&tmp, &bytes).map_err(|err| {
             DomainError::unexpected("CONVERTER_TEMP_WRITE", format!("Ghi tep tam loi: {err}"))
         })?;
@@ -1706,31 +1729,232 @@ fn detect_image_ext_from_response(
     }
 }
 
-pub fn fetch_image_from_url(raw_url: &str) -> DomainResult<FetchedImageDto> {
-    let trimmed = raw_url.trim();
+// Chan dia chi IP noi bo, loopback, link-local, CGNAT de chong SSRF
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_private = o[0] == 10
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 168);
+            let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+            !v4.is_loopback()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_multicast()
+                && !v4.is_unspecified()
+                && !is_private
+                && !is_cgnat
+                && o[0] != 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            !v6.is_loopback()
+                && !v6.is_multicast()
+                && !v6.is_unspecified()
+                && !is_unique_local
+                && !is_link_local
+        }
+    }
+}
+
+fn parse_url_host_port(trimmed: &str) -> DomainResult<(String, u16)> {
     let lower = trimmed.to_ascii_lowercase();
-    if (!lower.starts_with("http://") && !lower.starts_with("https://"))
-        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
+    let (scheme_len, default_port) = if lower.starts_with("https://") {
+        (8, 443)
+    } else if lower.starts_with("http://") {
+        (7, 80)
+    } else {
         return Err(DomainError::validation(
             "CONVERTER_URL_INVALID",
             "Duong dan anh phai bat dau bang http:// hoac https://.",
         ));
+    };
+
+    let rest = &trimmed[scheme_len..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err(DomainError::validation(
+            "CONVERTER_URL_INVALID",
+            "Duong dan anh khong hop le.",
+        ));
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(15))
-        .build();
-    let resp = agent
-        .get(trimmed)
-        .set("User-Agent", "PlanFlow/0.6")
-        .call()
+    if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((host, tail)) = after_bracket.split_once(']') else {
+            return Err(DomainError::validation(
+                "CONVERTER_URL_INVALID",
+                "Dia chi IPv6 trong URL khong hop le.",
+            ));
+        };
+        let port = if let Some(p_str) = tail.strip_prefix(':') {
+            p_str.parse::<u16>().map_err(|_| {
+                DomainError::validation("CONVERTER_URL_INVALID", "Cong URL khong hop le.")
+            })?
+        } else if tail.is_empty() {
+            default_port
+        } else {
+            return Err(DomainError::validation(
+                "CONVERTER_URL_INVALID",
+                "Duong dan anh khong hop le.",
+            ));
+        };
+        return Ok((host.to_string(), port));
+    }
+
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p_str)) if !h.is_empty() => {
+            let p = p_str.parse::<u16>().map_err(|_| {
+                DomainError::validation("CONVERTER_URL_INVALID", "Cong URL khong hop le.")
+            })?;
+            (h, p)
+        }
+        _ => (authority, default_port),
+    };
+    Ok((host.to_ascii_lowercase(), port))
+}
+
+fn validate_image_url_syntax(raw_url: &str) -> DomainResult<(String, String, u16)> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 2048
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(DomainError::validation(
+            "CONVERTER_URL_INVALID",
+            "Duong dan anh khong hop le.",
+        ));
+    }
+    let (host, port) = parse_url_host_port(trimmed)?;
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return Err(DomainError::validation(
+            "CONVERTER_URL_BLOCKED",
+            "Khong cho phep tai anh tu dia chi mang noi bo.",
+        ));
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if !is_public_ip(ip) {
+            return Err(DomainError::validation(
+                "CONVERTER_URL_BLOCKED",
+                "Khong cho phep tai anh tu dia chi IP noi bo.",
+            ));
+        }
+    }
+    Ok((trimmed.to_string(), host, port))
+}
+
+fn resolve_and_verify_public_host(host: &str, port: u16) -> DomainResult<()> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<std::net::SocketAddr> = (host, port)
+        .to_socket_addrs()
         .map_err(|err| {
             DomainError::unexpected(
-                "CONVERTER_URL_FETCH_FAILED",
-                format!("Khong tai duoc anh tu web: {err}"),
+                "CONVERTER_URL_DNS_FAILED",
+                format!("Khong phan giai duoc ten mien anh: {err}"),
             )
-        })?;
+        })?
+        .collect();
+    if addrs.is_empty() || addrs.iter().any(|addr| !is_public_ip(addr.ip())) {
+        return Err(DomainError::validation(
+            "CONVERTER_URL_BLOCKED",
+            "Khong cho phep tai anh tu dia chi IP noi bo.",
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_redirect_url(current_url: &str, location: &str) -> DomainResult<String> {
+    let loc = location.trim();
+    let lower = loc.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Ok(loc.to_string());
+    }
+    if loc.starts_with('/') {
+        let scheme_end = if current_url.to_ascii_lowercase().starts_with("https://") {
+            8
+        } else {
+            7
+        };
+        let rest = &current_url[scheme_end..];
+        let origin_end = rest
+            .find(['/', '?', '#'])
+            .map(|i| scheme_end + i)
+            .unwrap_or(current_url.len());
+        return Ok(format!("{}{loc}", &current_url[..origin_end]));
+    }
+    Err(DomainError::validation(
+        "CONVERTER_URL_INVALID",
+        "Duong dan chuyen huong anh khong hop le.",
+    ))
+}
+
+pub fn fetch_image_from_url(raw_url: &str) -> DomainResult<FetchedImageDto> {
+    let (mut current_url, mut host, mut port) = validate_image_url_syntax(raw_url)?;
+    resolve_and_verify_public_host(&host, port)?;
+
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(std::time::Duration::from_secs(15))
+        .build();
+
+    let mut resp = None;
+    for hop in 0..=MAX_IMAGE_REDIRECTS {
+        match agent
+            .get(&current_url)
+            .set("User-Agent", "PlanFlow/0.6")
+            .call()
+        {
+            Ok(ok_resp) => {
+                let status = ok_resp.status();
+                if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                    if hop == MAX_IMAGE_REDIRECTS {
+                        return Err(DomainError::validation(
+                            "CONVERTER_URL_REDIRECT_LIMIT",
+                            "Qua nhieu buoc chuyen huong khi tai anh.",
+                        ));
+                    }
+                    let loc = ok_resp.header("Location").ok_or_else(|| {
+                        DomainError::validation(
+                            "CONVERTER_URL_INVALID",
+                            "Chuyen huong anh thieu Location.",
+                        )
+                    })?;
+                    let next_raw = resolve_redirect_url(&current_url, loc)?;
+                    let validated = validate_image_url_syntax(&next_raw)?;
+                    resolve_and_verify_public_host(&validated.1, validated.2)?;
+                    current_url = validated.0;
+                    host = validated.1;
+                    port = validated.2;
+                    continue;
+                }
+                resp = Some(ok_resp);
+                break;
+            }
+            Err(err) => {
+                return Err(DomainError::unexpected(
+                    "CONVERTER_URL_FETCH_FAILED",
+                    format!("Khong tai duoc anh tu web: {err}"),
+                ));
+            }
+        }
+    }
+    let _ = (host, port);
+    let resp = resp.ok_or_else(|| {
+        DomainError::unexpected(
+            "CONVERTER_URL_FETCH_FAILED",
+            "Khong nhan duoc phan hoi anh.",
+        )
+    })?;
+    let trimmed = current_url.as_str();
 
     let content_type = resp.header("Content-Type").unwrap_or("").to_string();
     let mut bytes = Vec::new();
@@ -2052,5 +2276,20 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn image_url_ssrf_guard_blocks_internal_hosts_and_ips() {
+        assert!(validate_image_url_syntax("https://example.com/photo.png").is_ok());
+        assert!(validate_image_url_syntax("http://127.0.0.1/secret.png").is_err());
+        assert!(validate_image_url_syntax("http://localhost:8080/a.png").is_err());
+        assert!(validate_image_url_syntax("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_image_url_syntax("http://192.168.1.5/a.png").is_err());
+        assert!(validate_image_url_syntax("http://[::1]/a.png").is_err());
+        assert!(validate_image_url_syntax("http://user@example.com/a.png").is_err());
+        assert!(validate_image_url_syntax("file:///C:/Windows/win.ini").is_err());
+        assert!(!is_public_ip("100.64.0.1".parse().unwrap()));
+        assert!(!is_public_ip("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(is_public_ip("93.184.216.34".parse().unwrap()));
     }
 }

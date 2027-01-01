@@ -66,13 +66,14 @@ jobs:
           $outDir = 'release-dist'
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-          $bundleRoot = 'src-tauri/target/release/bundle'
           $files = @()
-          if (Test-Path $bundleRoot) {
-            $files += Get-ChildItem -Path $bundleRoot -Recurse -File | Where-Object { $_.Extension -in @('.msi', '.exe') }
+          foreach ($bundleRoot in @('target/release/bundle', 'src-tauri/target/release/bundle')) {
+            if (Test-Path $bundleRoot) {
+              $files += Get-ChildItem -Path $bundleRoot -Recurse -File | Where-Object { $_.Extension -in @('.msi', '.exe') }
+            }
           }
           if ($files.Count -eq 0) {
-            throw "No Windows installer (.msi/.exe) found under '$bundleRoot'."
+            throw "No Windows installer (.msi/.exe) found under target/release/bundle or src-tauri/target/release/bundle."
           }
 
           $checksumLines = @()
