@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>PlanFlow 1-Tab</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        width: 312px;
+        margin: 0;
+        padding: 14px;
+        font-family: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+        background: #f7f3ea;
+        color: #2d2a24;
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 11px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13.5px;
+        font-weight: 700;
+      }
+      .badge {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        background: #c96442;
+        color: #fff;
+        display: grid;
+        place-items: center;
+      }
+      .pill {
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 3px 8px;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+      .ok { background: rgba(47, 158, 102, 0.14); color: #2f9e66; }
+      .off { background: rgba(217, 74, 85, 0.14); color: #d94a55; }
+      .card {
+        background: #ffffff;
+        border: 1.5px solid #dcd4c6;
+        border-radius: 13px;
+        padding: 11px;
+        margin-bottom: 10px;
+      }
+      .tab-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .tab-name {
+        font-size: 12.2px;
+        font-weight: 700;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .title-input {
+        width: 100%;
+        margin-top: 8px;
+        padding: 7px 10px;
+        border-radius: 9px;
+        border: 1.5px solid #dcd4c6;
+        background: #f7f3ea;
+        color: #2d2a24;
+        font-size: 12px;
+        outline: none;
+      }
+      .title-input:focus { border-color: #c96442; background: #fff; }
+      .clock {
+        text-align: center;
+        font-family: "IBM Plex Mono", Consolas, monospace;
+        font-size: 22px;
+        font-weight: 700;
+        color: #d94a55;
+        margin: 8px 0 0;
+        font-variant-numeric: tabular-nums;
+      }
+      .meter-wrap {
+        margin-top: 8px;
+        display: none;
+      }
+      .meter-track {
+        height: 6px;
+        border-radius: 999px;
+        background: #ebe6dc;
+        overflow: hidden;
+      }
+      .meter-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: #2f9e66;
+        transition: width 220ms ease, background-color 220ms ease;
+      }
+      .meter-text {
+        margin-top: 4px;
+        font-size: 10.5px;
+        font-weight: 600;
+        text-align: center;
+        color: #6e675b;
+      }
+      .meter-text.ok { color: #2f9e66; }
+      .meter-text.warn { color: #c96442; }
+      .mic-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: #ffffff;
+        border: 1px solid #dcd4c6;
+        margin-bottom: 10px;
+        font-size: 11.8px;
+        font-weight: 600;
+      }
+      .switch {
+        position: relative;
+        width: 38px;
+        height: 22px;
+        border: none;
+        border-radius: 999px;
+        background: #dcd4c6;
+        cursor: pointer;
+        padding: 0;
+        flex-shrink: 0;
+        transition: background-color 180ms ease;
+      }
+      .switch[aria-checked="true"] { background: #2f9e66; }
+      .switch:disabled { opacity: 0.55; cursor: not-allowed; }
+      .switch-knob {
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+        transition: transform 180ms ease;
+      }
+      .switch[aria-checked="true"] .switch-knob { transform: translateX(16px); }
+      .seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 3px;
+        border-radius: 11px;
+        background: #ebe6dc;
+        border: 1px solid #dcd4c6;
+        margin-bottom: 10px;
+      }
+      .mode-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border: none;
+        background: transparent;
+        color: #6e675b;
+        border-radius: 8px;
+        padding: 7px 8px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 160ms ease;
+      }
+      .mode-btn.active {
+        background: #ffffff;
+        color: #2d2a24;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+      }
+      .action {
+        width: 100%;
+        border: none;
+        border-radius: 11px;
+        padding: 10px 12px;
+        font-size: 12.8px;
+        font-weight: 700;
+        color: #fff;
+        background: #c96442;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        transition: transform 120ms ease, filter 150ms ease;
+      }
+      .action:hover:not(:disabled) { filter: brightness(1.06); }
+      .action:active:not(:disabled) { transform: scale(0.98); }
+      .action.stop { background: #d94a55; }
+      .action:disabled { opacity: 0.55; cursor: not-allowed; }
+      .rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+      .stop-sq { width: 9px; height: 9px; border-radius: 2px; background: #fff; }
+      .msg {
+        font-size: 11px;
+        color: #6e675b;
+        margin-top: 9px;
+        line-height: 1.45;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="head">
+      <div class="brand">
+        <span class="badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+        </span>
+        <span>PlanFlow 1-Tab</span>
+      </div>
+      <span id="connPill" class="pill off"><span class="dot"></span><span id="connText">Chưa mở app</span></span>
+    </div>
+
+    <div class="card">
+      <div class="tab-row">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2f9e66" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        <div class="tab-name" id="tabTitle">Đang đọc tab...</div>
+      </div>
+      <input id="titleInput" class="title-input" type="text" placeholder="Tên cuộc họp (tùy chọn)" />
+      <div class="clock" id="clock" style="display:none;">00:00:00</div>
+      <div id="meterWrap" class="meter-wrap">
+        <div class="meter-track"><div id="meterFill" class="meter-fill"></div></div>
+        <div id="meterText" class="meter-text">Đang chờ tín hiệu âm thanh...</div>
+      </div>
+    </div>
+
+    <div class="seg">
+      <button id="modeAudio" class="mode-btn active" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+        Ghi âm (nhẹ)
+      </button>
+      <button id="modeVideo" class="mode-btn" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        Quay video
+      </button>
+    </div>
+
+    <div class="mic-row">
+      <span>Thu kèm Mic của bạn</span>
+      <button id="micSwitch" class="switch" type="button" role="switch" aria-checked="false" aria-label="Thu kèm Mic của bạn">
+        <span class="switch-knob"></span>
+      </button>
+    </div>
+
+    <button id="toggleBtn" class="action" type="button" disabled>
+      <span class="rec-dot"></span>
+      <span>Ghi riêng tab này</span>
+    </button>
+    <div id="msg" class="msg">Mở PlanFlow Desktop để bắt đầu.</div>
+    <script src="popup.js"></script>
+  </body>
+</html>

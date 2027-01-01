@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "PlanFlow 1-Tab Recorder",
+  "version": "1.0.0",
+  "description": "Ghi am hoac quay video tach biet dung 1 tab trinh duyet (Meet/Teams/Zoom Web) va gui thang ve PlanFlow Desktop.",
+  "permissions": ["tabCapture", "offscreen", "activeTab", "tabs", "alarms"],
+  "host_permissions": ["http://127.0.0.1:47821/*"],
+  "icons": {
+    "32": "icons/icon32.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "PlanFlow 1-Tab Recorder",
+    "default_icon": {
+      "32": "icons/icon32.png",
+      "128": "icons/icon128.png"
+    }
+  }
+}
