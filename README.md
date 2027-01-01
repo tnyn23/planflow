@@ -58,6 +58,20 @@
 
 ---
 
+## Cài ra Desktop & Tự động cập nhật từ Git (1-click)
+
+Bất kỳ ai clone repo về máy Windows (đã có **Git**, **Node.js**, **Rust**) chỉ cần chạy **1 lần duy nhất**:
+
+- **Double-click** [Install-PlanFlow.cmd](Install-PlanFlow.cmd) ở thư mục gốc repo (hoặc chạy `.\scripts\install-desktop-shortcut.ps1`).
+- Script sẽ tự biên dịch bản Release (`target/release/planflow.exe`) và tạo biểu tượng **PlanFlow** ngoài **Desktop** và trong **Start Menu**.
+- Mỗi khi mở **PlanFlow** từ Desktop:
+  - Tự kiểm tra `origin/main` (timeout 5 giây — mất mạng vẫn mở ngay app hiện có).
+  - Nếu có commit mới (và working tree sạch) → tự `git pull --ff-only origin main`, hiện cửa sổ cập nhật nhỏ gọn, tự đóng bản cũ nếu đang chạy trong System Tray, build lại rồi mở ngay bản mới nhất.
+  - Nếu không có thay đổi nào → mở thẳng `planflow.exe` trong < 1 giây, không nháy cửa sổ đen.
+  - Log cập nhật (nếu cần kiểm tra): `target/planflow-updater.log`.
+
+---
+
 ## Lệnh Chạy & Kiểm chứng
 
 ```powershell

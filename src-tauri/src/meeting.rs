@@ -2915,6 +2915,10 @@ pub fn resolve_extension_dir() -> Option<PathBuf> {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("extensions").join("planflow-tab-recorder"));
         }
+        // Duyet nguoc toi da 4 cap tu target/release/planflow.exe de tim thu muc extensions o goc repo
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            candidates.push(ancestor.join("extensions").join("planflow-tab-recorder"));
+        }
     }
     candidates.into_iter().find(|p| p.exists())
 }

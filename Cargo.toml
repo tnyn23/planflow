@@ -75,3 +75,14 @@ unwrap_used = "deny"
 expect_used = "deny"
 todo = "deny"
 unimplemented = "deny"
+
+# Toi uu toc do build Release cuc bo: dependency giu opt-level 3, crate workspace build incremental nhanh
+[profile.release]
+opt-level = 1
+incremental = true
+codegen-units = 256
+debug = false
+
+[profile.release.package."*"]
+opt-level = 3
+codegen-units = 16

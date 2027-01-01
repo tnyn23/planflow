@@ -4,6 +4,7 @@ import {
   Moon,
   Settings,
 } from "../icons/SolarIcons";
+import { PlanFlowLogo } from "../icons/BrandIcons";
 
 import { resolveEffectiveTheme, usePlanFlowStore } from "../../store/usePlanFlowStore";
 import { tr } from "../../lib/i18n";
@@ -28,19 +29,9 @@ export function TopHeader() {
       }}
     >
       <div className="flex w-full flex-wrap items-center justify-between gap-3">
-        {/* Logo so tay cam dat IC1 */}
+        {/* Logo chinh thuc PlanFlow (#01 Frosted Flow Sheets) */}
         <div className="flex items-center gap-2.5">
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-lg shadow-sm"
-            style={{ backgroundColor: "var(--pf-accent)" }}
-            aria-hidden="true"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-              <rect x="4" y="3" width="16" height="18" rx="3" fill="#f7f3ea" />
-              <path d="M8 8.5h8M8 12.5h5.5" stroke="#2d2a24" strokeWidth="2" strokeLinecap="round" />
-              <path d="M16.5 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" fill="#c96442" />
-            </svg>
-          </div>
+          <PlanFlowLogo size={34} className="shrink-0 drop-shadow-sm" />
           <div>
             <div className="text-[15px] font-bold leading-tight tracking-tight">PlanFlow</div>
             <div className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
