@@ -248,7 +248,7 @@ fn sanitize_stem(raw: &str) -> String {
     }
 }
 
-fn unique_output_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+pub(crate) fn unique_output_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let safe_stem = sanitize_stem(stem);
     let safe_ext = ext.trim_start_matches('.').to_ascii_lowercase();
     let first = dir.join(format!("{safe_stem}.{safe_ext}"));
@@ -332,7 +332,7 @@ fn unescape_xml(input: &str) -> String {
     out
 }
 
-fn escape_xml(input: &str) -> String {
+pub(crate) fn escape_xml(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for c in input.chars() {
         if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') {

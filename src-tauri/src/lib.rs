@@ -4,6 +4,7 @@ mod backup;
 mod commands;
 mod converter;
 mod donut_trigger;
+mod meeting;
 mod reminders;
 mod seed;
 mod state;
@@ -37,9 +38,24 @@ fn toggle_quick_capture_window(app: &tauri::AppHandle) {
     }
 }
 
+fn preopen_app_state() -> Option<AppState> {
+    #[cfg(windows)]
+    {
+        let appdata = std::env::var_os("APPDATA")?;
+        let data_dir = std::path::PathBuf::from(appdata).join("com.tnyn23.planflow");
+        let db_path = data_dir.join("planflow.db");
+        let backup_dir = data_dir.join("backups");
+        AppState::open_file_with_backups(&db_path, backup_dir).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -53,7 +69,12 @@ pub fn run() {
                     }
                 })
                 .build(),
-        )
+        );
+    // Quan ly AppState truoc khi cua so WebView2 duoc tao de tranh race-condition IPC luc khoi dong
+    if let Some(app_state) = preopen_app_state() {
+        builder = builder.manage(app_state);
+    }
+    let builder = builder
         .on_window_event(|window, event| match (window.label(), event) {
             ("main", WindowEvent::CloseRequested { api, .. }) => {
                 let keep_in_tray = window
@@ -80,15 +101,19 @@ pub fn run() {
             _ => {}
         })
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let db_path = data_dir.join("planflow.db");
-            let backup_dir = data_dir.join("backups");
+            if app.try_state::<AppState>().is_none() {
+                let data_dir = app
+                    .path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                let db_path = data_dir.join("planflow.db");
+                let backup_dir = data_dir.join("backups");
 
-            let app_state = AppState::open_file_with_backups(&db_path, backup_dir)
-                .map_err(|err| std::io::Error::other(err.to_string()))?;
+                let app_state = AppState::open_file_with_backups(&db_path, backup_dir)
+                    .map_err(|err| std::io::Error::other(err.to_string()))?;
+                app.manage(app_state);
+            }
+            let app_state = app.state::<AppState>();
             seed::ensure_starter_seed(&app_state)
                 .map_err(|err| std::io::Error::other(err.to_string()))?;
 
@@ -181,9 +206,10 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
-            let _ = tray_builder.build(app)?;
+            if let Err(err) = tray_builder.build(app) {
+                eprintln!("Tray icon skipped: {err}");
+            }
 
-            app.manage(app_state);
             // Khi khoi dong cung Windows co --minimized thi an cua so chinh xuong khay he thong
             if std::env::args().any(|arg| arg == "--minimized") {
                 if let Some(win) = app.get_webview_window("main") {
@@ -192,6 +218,9 @@ pub fn run() {
             }
             reminders::spawn_reminder_loop(app.handle().clone());
             donut_trigger::spawn_donut_trigger_loop(app.handle().clone());
+            let ext_meetings_dir = app_state.meetings_dir.clone();
+            let ext_mgr = std::sync::Arc::clone(&app_state.meeting_manager);
+            meeting::spawn_extension_bridge(app.handle().clone(), ext_meetings_dir, ext_mgr);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -255,6 +284,23 @@ pub fn run() {
             commands::converter_open_in_explorer,
             commands::donut_hide,
             commands::donut_set_busy,
+            commands::meeting_list_windows,
+            commands::meeting_list_screens,
+            commands::meeting_get_status,
+            commands::meeting_start_app_recording,
+            commands::meeting_start_screen_recording,
+            commands::meeting_stop_app_recording,
+            commands::meeting_process_recording,
+            commands::meeting_list_records,
+            commands::meeting_delete_record,
+            commands::meeting_export_docx,
+            commands::meeting_open_extension_folder,
+            commands::meeting_get_extension_info,
+            commands::meeting_reprocess_record,
+            commands::meeting_stop_tab_recording,
+            commands::meeting_set_include_mic,
+            commands::meeting_get_media_url,
+            commands::meeting_rename_record,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -149,6 +149,48 @@ pub struct AiAudioTranscribeDto {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MeetingTranscriptSegmentDto {
+    pub timestamp: String,
+    pub speaker: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MeetingChunkTranscriptDto {
+    pub detected_industry: String,
+    pub segments: Vec<MeetingTranscriptSegmentDto>,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MeetingActionItemDto {
+    pub title: String,
+    pub owner: String,
+    pub due_date: String,
+    pub priority: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MeetingTopicDetailDto {
+    pub time_range: String,
+    pub heading: String,
+    pub details: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct MeetingMinutesDto {
+    pub title: String,
+    pub detected_industry: String,
+    pub note_summary: String,
+    pub key_decisions: Vec<String>,
+    pub action_items: Vec<MeetingActionItemDto>,
+    pub detailed_topics: Vec<MeetingTopicDetailDto>,
+    pub provider_used: String,
+    pub used_fallback: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AiMilestonePlanDto {
     pub milestone_title: String,
     pub created_tasks: Vec<WorkItemDto>,
@@ -264,6 +306,62 @@ struct LlmAudioJson {
 }
 
 #[derive(Debug, Deserialize)]
+struct LlmMeetingSegmentJson {
+    #[serde(default)]
+    offset_sec: u64,
+    #[serde(default)]
+    speaker: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmMeetingChunkJson {
+    #[serde(default)]
+    detected_industry: String,
+    #[serde(default)]
+    segments: Vec<LlmMeetingSegmentJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmMeetingActionJson {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    due_date: String,
+    #[serde(default)]
+    priority: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmMeetingTopicJson {
+    #[serde(default)]
+    time_range: String,
+    #[serde(default)]
+    heading: String,
+    #[serde(default)]
+    details: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmMeetingMinutesJson {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    detected_industry: String,
+    #[serde(default)]
+    note_summary: String,
+    #[serde(default)]
+    key_decisions: Vec<String>,
+    #[serde(default)]
+    action_items: Vec<LlmMeetingActionJson>,
+    #[serde(default)]
+    detailed_topics: Vec<LlmMeetingTopicJson>,
+}
+
+#[derive(Debug, Deserialize)]
 struct LlmMilestonePlanJson {
     steps: Vec<LlmMilestoneStepJson>,
 }
@@ -303,6 +401,26 @@ pub trait AiReviewModuleApi: Send + Sync {
         base64_audio: &str,
         mode: &str,
     ) -> DomainResult<AiAudioTranscribeDto>;
+    fn transcribe_meeting_chunk(
+        &self,
+        chunk_index: u32,
+        offset_secs: u64,
+        mime_type: &str,
+        base64_audio: &str,
+        industry_context: Option<&str>,
+        custom_instructions: Option<&str>,
+    ) -> DomainResult<MeetingChunkTranscriptDto>;
+    #[allow(clippy::too_many_arguments)]
+    fn synthesize_meeting_minutes(
+        &self,
+        title: &str,
+        detected_industry: &str,
+        duration_secs: u64,
+        source_label: &str,
+        segments: &[MeetingTranscriptSegmentDto],
+        industry_context: Option<&str>,
+        custom_instructions: Option<&str>,
+    ) -> DomainResult<MeetingMinutesDto>;
     fn plan_milestone_steps(&self, milestone_id: &str) -> DomainResult<AiMilestonePlanDto>;
     fn break_down_task(&self, task_id: &str) -> DomainResult<AiTaskBreakdownDto>;
     fn reclassify_task(&self, task_id: &str) -> DomainResult<AiReclassifyResultDto>;
@@ -983,6 +1101,269 @@ impl AiReviewModuleApi for AiReviewService {
         }
     }
 
+    fn transcribe_meeting_chunk(
+        &self,
+        chunk_index: u32,
+        offset_secs: u64,
+        mime_type: &str,
+        base64_audio: &str,
+        industry_context: Option<&str>,
+        custom_instructions: Option<&str>,
+    ) -> DomainResult<MeetingChunkTranscriptDto> {
+        let cfg = self.settings_api.get_ai_config()?;
+        let explicit_ind = industry_context
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let extra_inst = custom_instructions
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        if cfg.provider != "gemini" || base64_audio.trim().is_empty() {
+            return Ok(MeetingChunkTranscriptDto {
+                detected_industry: explicit_ind
+                    .unwrap_or_else(|| "Tu dong (chua ket noi Gemini)".to_string()),
+                segments: Vec::new(),
+                provider_used: "offline:heuristic".to_string(),
+                used_fallback: true,
+            });
+        }
+
+        let ind_rule = match &explicit_ind {
+            Some(ind) => format!(
+                "Lĩnh vực/loại cuộc họp do người dùng chỉ định: \"{ind}\". Ưu tiên nghe chuẩn thuật ngữ và tên riêng của lĩnh vực này."
+            ),
+            None => "Người dùng KHÔNG chỉ định ngành nghề: hãy TỰ ĐỘNG phân loại lĩnh vực và loại cuộc họp ngắn gọn trong trường detected_industry (VD: \"CNTT / Họp đồ án\", \"Kinh doanh\", \"Học tập\").".to_string(),
+        };
+        let extra_rule = match &extra_inst {
+            Some(inst) => format!("\nChỉ dẫn riêng của người dùng: {inst}"),
+            None => String::new(),
+        };
+
+        let chunk_no = chunk_index + 1;
+        let user_prompt = format!(
+            "Đây là đoạn ghi âm số {chunk_no} của một cuộc họp (tính mốc offset_sec bắt đầu từ 0 cho riêng đoạn này).\n{ind_rule}{extra_rule}\nHãy bóc băng chính xác tiếng Việt (giữ thuật ngữ tiếng Anh chuyên ngành nếu có), chia thành các đoạn phát biểu tự nhiên kèm người nói (VD: \"Người nói 1\", \"Người nói 2\" hoặc tên thật nếu nghe được). Nếu hoàn toàn chỉ có im lặng/nhạc nền, trả mảng segments rỗng.\nTrả về JSON đúng mẫu:\n{{\"detected_industry\": \"...\", \"segments\": [{{\"offset_sec\": 0, \"speaker\": \"Người nói 1\", \"text\": \"...\"}}]}}"
+        );
+
+        let audio = Some(AiAudioAttachment {
+            mime_type: mime_type.to_string(),
+            base64_data: base64_audio.to_string(),
+        });
+
+        match self.try_call_llm("transcribe_meeting_chunk", user_prompt, true, audio)? {
+            Some((resp, provider_label)) => {
+                let parsed =
+                    serde_json::from_str::<LlmMeetingChunkJson>(strip_code_fences(&resp.content))
+                        .map_err(|err| {
+                        DomainError::unexpected(
+                            "AI_MEETING_CHUNK_JSON_PARSE",
+                            format!(
+                                "Gemini trả về JSON bóc băng đoạn {chunk_no} chưa hợp lệ: {err}"
+                            ),
+                        )
+                    })?;
+                let segments = parsed
+                    .segments
+                    .into_iter()
+                    .filter(|s| !s.text.trim().is_empty())
+                    .map(|s| MeetingTranscriptSegmentDto {
+                        timestamp: format_timestamp_secs(offset_secs.saturating_add(s.offset_sec)),
+                        speaker: if s.speaker.trim().is_empty() {
+                            "Người nói".to_string()
+                        } else {
+                            s.speaker.trim().to_string()
+                        },
+                        text: s.text.trim().to_string(),
+                    })
+                    .collect();
+                let final_ind = explicit_ind.unwrap_or_else(|| {
+                    let auto = parsed.detected_industry.trim();
+                    if auto.is_empty() {
+                        "Cuộc họp chung".to_string()
+                    } else {
+                        auto.to_string()
+                    }
+                });
+                Ok(MeetingChunkTranscriptDto {
+                    detected_industry: final_ind,
+                    segments,
+                    provider_used: provider_label,
+                    used_fallback: false,
+                })
+            }
+            None => Ok(MeetingChunkTranscriptDto {
+                detected_industry: explicit_ind.unwrap_or_else(|| "Cuộc họp chung".to_string()),
+                segments: Vec::new(),
+                provider_used: "offline:heuristic".to_string(),
+                used_fallback: true,
+            }),
+        }
+    }
+
+    fn synthesize_meeting_minutes(
+        &self,
+        title: &str,
+        detected_industry: &str,
+        duration_secs: u64,
+        source_label: &str,
+        segments: &[MeetingTranscriptSegmentDto],
+        industry_context: Option<&str>,
+        custom_instructions: Option<&str>,
+    ) -> DomainResult<MeetingMinutesDto> {
+        let explicit_ind = industry_context
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let extra_inst = custom_instructions
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let effective_ind = explicit_ind
+            .clone()
+            .unwrap_or_else(|| detected_industry.trim().to_string());
+        let final_ind_fallback = if effective_ind.is_empty() {
+            "Cuộc họp chung".to_string()
+        } else {
+            effective_ind.clone()
+        };
+
+        if segments.is_empty() {
+            return Ok(MeetingMinutesDto {
+                title: title.trim().to_string(),
+                detected_industry: final_ind_fallback,
+                note_summary: "Không phát hiện lời nói rõ ràng trong bản ghi âm (hoặc chưa kết nối Gemini AI). Bạn có thể kiểm tra cấu hình Gemini trong Cài đặt rồi thử bóc băng lại.".to_string(),
+                key_decisions: Vec::new(),
+                action_items: Vec::new(),
+                detailed_topics: Vec::new(),
+                provider_used: "offline:heuristic".to_string(),
+                used_fallback: true,
+            });
+        }
+
+        let transcript_text: String = segments
+            .iter()
+            .map(|s| format!("[{}] {}: {}", s.timestamp, s.speaker, s.text))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let clipped_transcript = if transcript_text.len() > 28_000 {
+            transcript_text.chars().take(28_000).collect::<String>()
+        } else {
+            transcript_text
+        };
+
+        let ind_rule = match &explicit_ind {
+            Some(ind) => format!("Bối cảnh/ngành do người dùng chỉ định: \"{ind}\"."),
+            None => format!("Hãy tự phân loại chính xác ngành/loại cuộc họp vào detected_industry (gợi ý hiện tại: \"{final_ind_fallback}\")."),
+        };
+        let extra_rule = match &extra_inst {
+            Some(inst) => format!("\nChỉ dẫn riêng của người dùng: {inst}"),
+            None => String::new(),
+        };
+        let today_ctx = self.today_vn_context();
+        let dur_label = format_timestamp_secs(duration_secs);
+        let user_prompt = format!(
+            "Hôm nay là {today_ctx}. Tổng hợp biên bản cuộc họp \"{title}\" (thời lượng {dur_label}, nguồn: {source_label}).\n{ind_rule}{extra_rule}\n\nYêu cầu tạo 2 mức nội dung rõ ràng:\n1. Mức gọn cho Ghi chú trong app:\n   - note_summary: 3–4 câu súc tích nắm trọn nội dung chính.\n   - key_decisions: 3–6 gạch đầu dòng ngắn gọn các ý chính/quyết định đã chốt.\n   - action_items: tối đa 8 đầu việc cụ thể (title ngắn gọn hành động, owner ai phụ trách, due_date YYYY-MM-DD hoặc mô tả ngắn, priority P1|P2|P3).\n2. Mức chi tiết đầy đủ cho file Word .docx:\n   - detailed_topics: chia toàn bộ diễn biến theo từng chủ đề (time_range vd \"00:00 - 11:35\", heading tên chủ đề, details viết đầy đủ chi tiết nhiều câu giữ nguyên luận điểm, con số, yêu cầu sửa và thống nhất).\n\nTrả về JSON đúng mẫu:\n{{\"title\":\"...\",\"detected_industry\":\"...\",\"note_summary\":\"...\",\"key_decisions\":[\"...\"],\"action_items\":[{{\"title\":\"...\",\"owner\":\"...\",\"due_date\":\"...\",\"priority\":\"P2\"}}],\"detailed_topics\":[{{\"time_range\":\"00:00 - 05:00\",\"heading\":\"...\",\"details\":\"...\"}}]}}\n\nBản bóc băng có mốc thời gian:\n{clipped_transcript}"
+        );
+
+        match self.try_call_llm("synthesize_meeting_minutes", user_prompt, true, None)? {
+            Some((resp, provider_label)) => {
+                let parsed =
+                    serde_json::from_str::<LlmMeetingMinutesJson>(strip_code_fences(&resp.content))
+                        .map_err(|err| {
+                            DomainError::unexpected(
+                                "AI_MEETING_MINUTES_JSON_PARSE",
+                                format!("Gemini trả về JSON biên bản chưa hợp lệ: {err}"),
+                            )
+                        })?;
+                Ok(MeetingMinutesDto {
+                    title: if parsed.title.trim().is_empty() {
+                        title.trim().to_string()
+                    } else {
+                        parsed.title.trim().to_string()
+                    },
+                    detected_industry: explicit_ind.unwrap_or_else(|| {
+                        if parsed.detected_industry.trim().is_empty() {
+                            final_ind_fallback
+                        } else {
+                            parsed.detected_industry.trim().to_string()
+                        }
+                    }),
+                    note_summary: parsed.note_summary.trim().to_string(),
+                    key_decisions: parsed
+                        .key_decisions
+                        .into_iter()
+                        .map(|d| d.trim().to_string())
+                        .filter(|d| !d.is_empty())
+                        .take(8)
+                        .collect(),
+                    action_items: parsed
+                        .action_items
+                        .into_iter()
+                        .filter(|a| !a.title.trim().is_empty())
+                        .take(10)
+                        .map(|a| MeetingActionItemDto {
+                            title: a.title.trim().to_string(),
+                            owner: if a.owner.trim().is_empty() {
+                                "Chưa phân công".to_string()
+                            } else {
+                                a.owner.trim().to_string()
+                            },
+                            due_date: a.due_date.trim().to_string(),
+                            priority: match a.priority.trim().to_uppercase().as_str() {
+                                "P1" => "P1".to_string(),
+                                "P3" => "P3".to_string(),
+                                "P4" => "P4".to_string(),
+                                _ => "P2".to_string(),
+                            },
+                        })
+                        .collect(),
+                    detailed_topics: parsed
+                        .detailed_topics
+                        .into_iter()
+                        .filter(|t| !t.heading.trim().is_empty())
+                        .map(|t| MeetingTopicDetailDto {
+                            time_range: t.time_range.trim().to_string(),
+                            heading: t.heading.trim().to_string(),
+                            details: t.details.trim().to_string(),
+                        })
+                        .collect(),
+                    provider_used: provider_label,
+                    used_fallback: false,
+                })
+            }
+            None => {
+                // Fallback offline: gom noi dung chinh tu cac doan boc bang san co
+                let first_lines: Vec<String> = segments
+                    .iter()
+                    .take(4)
+                    .map(|s| format!("[{}] {}", s.timestamp, s.text))
+                    .collect();
+                Ok(MeetingMinutesDto {
+                    title: title.trim().to_string(),
+                    detected_industry: final_ind_fallback,
+                    note_summary: format!(
+                        "Bản nháp offline từ {} đoạn phát biểu ({dur_label}). Kết nối Gemini để tổng hợp thông minh hơn.",
+                        segments.len()
+                    ),
+                    key_decisions: first_lines,
+                    action_items: Vec::new(),
+                    detailed_topics: vec![MeetingTopicDetailDto {
+                        time_range: format!("00:00 - {dur_label}"),
+                        heading: "Nội dung ghi nhận".to_string(),
+                        details: segments
+                            .iter()
+                            .map(|s| format!("{} ({}): {}", s.speaker, s.timestamp, s.text))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    }],
+                    provider_used: "offline:heuristic".to_string(),
+                    used_fallback: true,
+                })
+            }
+        }
+    }
+
     fn plan_milestone_steps(&self, milestone_id: &str) -> DomainResult<AiMilestonePlanDto> {
         let milestones = self.milestones_api.list_milestones()?;
         let ms = milestones
@@ -1343,6 +1724,17 @@ fn vn_weekday_label(unix_days: i64) -> &'static str {
     }
 }
 
+pub fn format_timestamp_secs(total_secs: u64) -> String {
+    let h = total_secs / 3600;
+    let m = (total_secs % 3600) / 60;
+    let s = total_secs % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1390,5 +1782,12 @@ mod tests {
     fn strip_code_fences_extracts_clean_json() {
         let fenced = "```json\n{\"score_0_100\":90}\n```";
         assert_eq!(strip_code_fences(fenced), r#"{"score_0_100":90}"#);
+    }
+
+    #[test]
+    fn format_timestamp_secs_handles_minutes_and_hours() {
+        assert_eq!(format_timestamp_secs(0), "00:00");
+        assert_eq!(format_timestamp_secs(252), "04:12");
+        assert_eq!(format_timestamp_secs(3665), "1:01:05");
     }
 }

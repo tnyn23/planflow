@@ -18,10 +18,14 @@ use planflow_settings_backup_infrastructure::{
 use planflow_tasks_application::{TasksModuleApi, TasksService};
 use planflow_tasks_infrastructure::{SqliteTaskRepository, UuidV4Generator};
 
+use crate::meeting::MeetingManager;
+
 // Trang thai ung dung giu cac Public ModuleApi (khong chua logic nghiep vu)
 pub struct AppState {
     pub db: SharedSqliteDb,
     pub backup_dir: PathBuf,
+    pub meetings_dir: PathBuf,
+    pub meeting_manager: Arc<MeetingManager>,
     pub tasks: Arc<dyn TasksModuleApi>,
     pub milestones: Arc<dyn MilestonesModuleApi>,
     pub ai_review: Arc<dyn AiReviewModuleApi>,
@@ -121,9 +125,16 @@ impl AppState {
             Arc::new(AiReviewUuidGenerator),
         ));
 
+        let meetings_dir = backup_dir
+            .parent()
+            .map(|p| p.join("meetings"))
+            .unwrap_or_else(|| PathBuf::from("meetings"));
+
         Self {
             db,
             backup_dir,
+            meetings_dir,
+            meeting_manager: Arc::new(MeetingManager::new()),
             tasks,
             milestones,
             ai_review,

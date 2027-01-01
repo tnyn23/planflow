@@ -25,6 +25,10 @@ use crate::converter::{
     self, ConvertFileRequest, ConvertFileResultDto, ConverterEnginesDto, ExtractedDocumentDto,
     FetchedImageDto,
 };
+use crate::meeting::{
+    self, CapturableScreenDto, CapturableWindowDto, MeetingProcessRequest, MeetingRecordDto,
+    MeetingRecordingStatusDto, MeetingStopResultDto,
+};
 use crate::reminders::{self, DesktopPrefs};
 use crate::seed::{self, SeedStarterResult};
 use crate::state::AppState;
@@ -704,6 +708,243 @@ pub fn donut_set_busy(state: State<'_, AppState>, busy: bool) -> CmdResult<()> {
         .donut_busy
         .store(busy, std::sync::atomic::Ordering::Relaxed);
     Ok(())
+}
+
+// ===== Hop & Boc bang (M6) =====
+#[tauri::command]
+pub fn meeting_list_windows() -> CmdResult<Vec<CapturableWindowDto>> {
+    meeting::list_capturable_windows().map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn meeting_list_screens() -> CmdResult<Vec<CapturableScreenDto>> {
+    tauri::async_runtime::spawn_blocking(meeting::list_capturable_screens)
+        .await
+        .map_err(|err| ApiError {
+            code: "MEETING_JOIN".to_string(),
+            message: err.to_string(),
+            kind: "unexpected".to_string(),
+        })?
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn meeting_start_screen_recording(
+    state: State<'_, AppState>,
+    screen_name: String,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    mode: String,
+    include_system_audio: bool,
+    include_mic: bool,
+    auto_stop_mins: u32,
+    silence_stop_mins: u32,
+) -> CmdResult<MeetingRecordingStatusDto> {
+    meeting::start_screen_recording(
+        state.meeting_manager.as_ref(),
+        &state.meetings_dir,
+        &screen_name,
+        x,
+        y,
+        width,
+        height,
+        &mode,
+        include_system_audio,
+        include_mic,
+        auto_stop_mins,
+        silence_stop_mins,
+    )
+    .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn meeting_get_status(state: State<'_, AppState>) -> MeetingRecordingStatusDto {
+    state.meeting_manager.status()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn meeting_start_app_recording(
+    state: State<'_, AppState>,
+    pid: u32,
+    window_title: String,
+    mode: String,
+    include_mic: bool,
+    auto_stop_mins: u32,
+    silence_stop_mins: u32,
+) -> CmdResult<MeetingRecordingStatusDto> {
+    meeting::start_app_recording(
+        state.meeting_manager.as_ref(),
+        &state.meetings_dir,
+        pid,
+        &window_title,
+        &mode,
+        include_mic,
+        auto_stop_mins,
+        silence_stop_mins,
+    )
+    .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn meeting_stop_app_recording(
+    state: State<'_, AppState>,
+) -> CmdResult<MeetingStopResultDto> {
+    let mgr = Arc::clone(&state.meeting_manager);
+    tauri::async_runtime::spawn_blocking(move || meeting::stop_app_recording(mgr.as_ref()))
+        .await
+        .map_err(|err| ApiError {
+            code: "MEETING_JOIN".to_string(),
+            message: err.to_string(),
+            kind: "unexpected".to_string(),
+        })?
+        .map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub async fn meeting_process_recording(
+    state: State<'_, AppState>,
+    request: MeetingProcessRequest,
+) -> CmdResult<MeetingRecordDto> {
+    let meetings_dir = state.meetings_dir.clone();
+    let ai_review = Arc::clone(&state.ai_review);
+    let settings = Arc::clone(&state.settings);
+    let mgr = Arc::clone(&state.meeting_manager);
+    let dedup_key = request
+        .file_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    if let Some(ref k) = dedup_key {
+        if !mgr.try_begin_processing(k) {
+            return Err(ApiError {
+                code: "MEETING_ALREADY_PROCESSING".to_string(),
+                message: "Ban ghi nay dang duoc xu ly.".to_string(),
+                kind: "conflict".to_string(),
+            });
+        }
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        meeting::process_meeting_recording(
+            &meetings_dir,
+            ai_review.as_ref(),
+            settings.as_ref(),
+            request,
+        )
+    })
+    .await
+    .map_err(|err| ApiError {
+        code: "MEETING_JOIN".to_string(),
+        message: err.to_string(),
+        kind: "unexpected".to_string(),
+    })?
+    .map_err(ApiError::from);
+    if let Some(ref k) = dedup_key {
+        mgr.finish_processing(k);
+    }
+    result
+}
+
+#[tauri::command]
+pub fn meeting_list_records(state: State<'_, AppState>) -> CmdResult<Vec<MeetingRecordDto>> {
+    meeting::list_meeting_records(&state).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn meeting_delete_record(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    meeting::delete_meeting_record(&state, &id).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn meeting_export_docx(record: MeetingRecordDto) -> CmdResult<ConvertFileResultDto> {
+    meeting::export_meeting_to_docx(&record).map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn meeting_open_extension_folder() -> CmdResult<String> {
+    meeting::open_extension_folder().map_err(ApiError::from)
+}
+
+#[tauri::command]
+pub fn meeting_get_extension_info() -> meeting::ExtensionInfoDto {
+    meeting::get_extension_info()
+}
+
+#[tauri::command]
+pub async fn meeting_reprocess_record(
+    state: State<'_, AppState>,
+    id: String,
+    industry_context: String,
+    custom_instructions: String,
+) -> CmdResult<MeetingRecordDto> {
+    let meetings_dir = state.meetings_dir.clone();
+    let ai_review = Arc::clone(&state.ai_review);
+    let settings = Arc::clone(&state.settings);
+    let mgr = Arc::clone(&state.meeting_manager);
+    let dedup_key = format!("reprocess:{id}");
+    if !mgr.try_begin_processing(&dedup_key) {
+        return Err(ApiError {
+            code: "MEETING_ALREADY_PROCESSING".to_string(),
+            message: "Biên bản này đang được bóc băng lại.".to_string(),
+            kind: "conflict".to_string(),
+        });
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        meeting::reprocess_meeting_record(
+            &meetings_dir,
+            ai_review.as_ref(),
+            settings.as_ref(),
+            &id,
+            &industry_context,
+            &custom_instructions,
+        )
+    })
+    .await
+    .map_err(|err| ApiError {
+        code: "MEETING_JOIN".to_string(),
+        message: err.to_string(),
+        kind: "unexpected".to_string(),
+    })?
+    .map_err(ApiError::from);
+    mgr.finish_processing(&dedup_key);
+    result
+}
+
+#[tauri::command]
+pub fn meeting_stop_tab_recording(state: State<'_, AppState>) -> CmdResult<()> {
+    state.meeting_manager.request_tab_stop();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn meeting_set_include_mic(state: State<'_, AppState>, enabled: bool) -> CmdResult<bool> {
+    state.meeting_manager.set_include_mic(enabled);
+    Ok(state.meeting_manager.include_mic())
+}
+
+#[tauri::command]
+pub fn meeting_get_media_url(
+    state: State<'_, AppState>,
+    media_path: String,
+) -> CmdResult<Option<String>> {
+    Ok(meeting::build_media_stream_url(
+        &state.meetings_dir,
+        state.meeting_manager.as_ref(),
+        &media_path,
+    ))
+}
+
+#[tauri::command]
+pub fn meeting_rename_record(
+    state: State<'_, AppState>,
+    id: String,
+    title: String,
+) -> CmdResult<MeetingRecordDto> {
+    meeting::rename_meeting_record(&state, &id, &title).map_err(ApiError::from)
 }
 
 #[cfg(test)]
