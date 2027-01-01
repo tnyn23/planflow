@@ -1,5 +1,5 @@
 // Vong tron Donut chon dinh dang dich (kieu Filee): ve SVG, vong tien do % va tick xanh la khi hoan tat
-import { TargetOption } from "../../lib/converterMeta";
+import { getFileExt, TargetOption } from "../../lib/converterMeta";
 
 export type DonutStatus = "idle" | "dragging" | "converting" | "done" | "error";
 
@@ -10,6 +10,7 @@ interface RadialDonutWheelProps {
   progress: number;
   centerTop: string;
   centerSub: string;
+  doneExt?: string;
   size?: number;
   onHoverIdx?: (idx: number | null) => void;
   onPickSlice?: (target: TargetOption) => void;
@@ -48,10 +49,16 @@ export function RadialDonutWheel({
   progress,
   centerTop,
   centerSub,
+  doneExt,
   size = 300,
   onHoverIdx,
   onPickSlice,
 }: RadialDonutWheelProps) {
+  const resolvedExt = (() => {
+    if (doneExt && doneExt.trim()) return doneExt.trim().replace(/^\./, "").toUpperCase();
+    const detected = getFileExt(centerSub);
+    return /^[a-z0-9]{2,5}$/i.test(detected) ? detected.toUpperCase() : "";
+  })();
   const cx = 150;
   const cy = 150;
   const innerR = 58;
@@ -227,27 +234,31 @@ export function RadialDonutWheel({
         </g>
 
         {/* Tam trang va vong tien do */}
-        <circle cx={cx} cy={cy} r={innerR - 1} fill="var(--pf-card)" />
-        <circle
-          cx={cx}
-          cy={cy}
-          r={52}
-          fill="none"
-          stroke={status === "done" ? "var(--pf-success)" : "var(--pf-border)"}
-          strokeWidth={4}
-          opacity={isCollapsed ? 0.35 : 0.6}
-        />
-        {isCollapsed && (
+        {status !== "done" && (
+          <>
+            <circle cx={cx} cy={cy} r={innerR - 1} fill="var(--pf-card)" />
+            <circle
+              cx={cx}
+              cy={cy}
+              r={52}
+              fill="none"
+              stroke="var(--pf-border)"
+              strokeWidth={4}
+              opacity={isCollapsed ? 0.35 : 0.6}
+            />
+          </>
+        )}
+        {status === "converting" && (
           <circle
             cx={cx}
             cy={cy}
             r={52}
             fill="none"
-            stroke={status === "done" ? "var(--pf-success)" : "var(--pf-accent)"}
+            stroke="var(--pf-accent)"
             strokeWidth={5}
             strokeLinecap="round"
             strokeDasharray={ringCircumference}
-            strokeDashoffset={status === "done" ? 0 : strokeOffset}
+            strokeDashoffset={strokeOffset}
             transform={`rotate(-90 ${cx} ${cy})`}
             style={{ transition: "stroke-dashoffset 180ms ease, stroke 200ms ease" }}
           />
@@ -255,28 +266,62 @@ export function RadialDonutWheel({
       </svg>
 
       {/* Noi dung tam vong tron */}
-      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-16 text-center">
+      <div
+        className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center ${
+          status === "done" ? "px-4" : "px-16"
+        }`}
+      >
         {status === "done" ? (
-          <>
-            <div
-              className="mb-1 flex h-9 w-9 items-center justify-center rounded-full text-white"
-              style={{
-                backgroundColor: "var(--pf-success)",
-                transform: "scale(1)",
-                transition: "transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1)",
-              }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m5 12.5 4.5 4.5L19 7.5" />
+          <div className="flex flex-col items-center">
+            <div className="pf-donut-done-circle">
+              <svg
+                className="pf-donut-done-check"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m5 12.6 4.7 4.7L19.2 7.5" />
               </svg>
+              <span
+                className="pf-donut-done-label text-[11px] font-bold"
+                style={{ color: "var(--pf-success)" }}
+              >
+                {centerTop === "Xong!" ? "Hoàn tất" : centerTop}
+              </span>
             </div>
-            <span className="text-xs font-extrabold" style={{ color: "var(--pf-success)" }}>
-              {centerTop}
-            </span>
-            <span className="max-w-[96px] truncate text-[10px]" style={{ color: "var(--pf-muted)" }}>
-              {centerSub}
-            </span>
-          </>
+            {centerSub && (
+              <div
+                className="pf-donut-done-pill mt-2.5 inline-flex max-w-[248px] items-center gap-1.5 rounded-full px-3 py-1.5 shadow-sm"
+                style={{
+                  backgroundColor: "var(--pf-card)",
+                  border: "1px solid color-mix(in srgb, var(--pf-success) 38%, var(--pf-border))",
+                }}
+              >
+                <span
+                  className="max-w-[168px] truncate text-[11.5px] font-semibold"
+                  style={{ color: "var(--pf-text)" }}
+                  title={centerSub}
+                >
+                  {centerSub}
+                </span>
+                {resolvedExt && (
+                  <span
+                    className="pf-mono shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold leading-none"
+                    style={{
+                      backgroundColor: "color-mix(in srgb, var(--pf-success) 15%, transparent)",
+                      color: "var(--pf-success)",
+                    }}
+                  >
+                    {resolvedExt}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
           <>
             <span

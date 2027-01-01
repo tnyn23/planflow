@@ -249,3 +249,109 @@ export function extractImageUrlFromClipboard(plainText: string, htmlText: string
   }
   return null;
 }
+
+export type ConverterGroupId = "doc" | "img" | "vid" | "aud";
+
+export interface ConverterGroupMeta {
+  id: ConverterGroupId;
+  label: string;
+  sub: string;
+  pickLabel: string;
+  accept: string;
+  slices: TargetOption[];
+}
+
+export const CONVERTER_GROUPS: ConverterGroupMeta[] = [
+  {
+    id: "doc",
+    label: "Tài liệu",
+    sub: "DOCX · XLSX · PPTX · PDF",
+    pickLabel: "Chọn Tài liệu",
+    accept: ".doc,.docx,.xls,.xlsx,.ods,.csv,.ppt,.pptx,.md,.txt,.pdf",
+    slices: [
+      { to: "pdf", label: "PDF", engine: "MS Office / Rust", kind: "office" },
+      { to: "docx", label: "DOCX", engine: "MS Word / Rust", kind: "rust" },
+      { to: "html", label: "HTML", engine: "Rust html-native", kind: "rust" },
+      { to: "md", label: "MD", engine: "Rust Native", kind: "rust" },
+      { to: "epub", label: "EPUB", engine: "Rust epub-native", kind: "rust" },
+      { to: "txt", label: "TXT", engine: "Rust Native", kind: "rust" },
+    ],
+  },
+  {
+    id: "img",
+    label: "Ảnh / HEIC",
+    sub: "PNG · JPG · WEBP · ICO",
+    pickLabel: "Chọn Ảnh / HEIC",
+    accept: ".png,.jpg,.jpeg,.webp,.heic,.heif,.bmp,.ico,.tiff,.tif,.gif",
+    slices: [
+      { to: "png", label: "PNG", engine: "Rust image", kind: "rust" },
+      { to: "jpg", label: "JPG", engine: "Rust image", kind: "rust" },
+      { to: "jpg70", label: "JPG", sub: "70%", engine: "Rust image", kind: "rust" },
+      { to: "webp", label: "WEBP", engine: "Rust image", kind: "rust" },
+      { to: "ico", label: "ICO", engine: "Rust image", kind: "rust" },
+      { to: "pdf", label: "PDF", engine: "Rust image-pdf", kind: "rust" },
+    ],
+  },
+  {
+    id: "vid",
+    label: "Video",
+    sub: "MP4 · MOV · GIF · 720p",
+    pickLabel: "Chọn Video",
+    accept: ".mov,.mp4,.mkv,.avi,.webm,.m4v,.wmv,.flv",
+    slices: [
+      { to: "mp4", label: "MP4", engine: "FFmpeg", kind: "media" },
+      { to: "mp4_720p", label: "MP4", sub: "720p", engine: "FFmpeg", kind: "media" },
+      { to: "webm", label: "WEBM", engine: "FFmpeg", kind: "media" },
+      { to: "mov", label: "MOV", engine: "FFmpeg", kind: "media" },
+      { to: "gif", label: "GIF", engine: "FFmpeg", kind: "media" },
+      { to: "mp3", label: "MP3", engine: "FFmpeg", kind: "media" },
+    ],
+  },
+  {
+    id: "aud",
+    label: "Âm thanh",
+    sub: "MP3 · WAV · M4A · FLAC",
+    pickLabel: "Chọn Âm thanh",
+    accept: ".mp3,.wav,.m4a,.flac,.ogg,.aac,.wma",
+    slices: [
+      { to: "mp3", label: "MP3", engine: "FFmpeg", kind: "media" },
+      { to: "wav", label: "WAV", engine: "FFmpeg", kind: "media" },
+      { to: "m4a", label: "M4A", engine: "FFmpeg", kind: "media" },
+      { to: "ogg", label: "OGG", engine: "FFmpeg", kind: "media" },
+      { to: "flac", label: "FLAC", engine: "FFmpeg", kind: "media" },
+    ],
+  },
+];
+
+export const ALL_CONVERTER_ACCEPT = CONVERTER_GROUPS.map((g) => g.accept).join(",");
+
+const IMAGE_EXTS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "heic",
+  "heif",
+  "bmp",
+  "ico",
+  "tiff",
+  "tif",
+  "gif",
+]);
+const VIDEO_EXTS = new Set(["mov", "mp4", "mkv", "avi", "webm", "m4v", "wmv", "flv"]);
+const AUDIO_EXTS = new Set(["mp3", "wav", "m4a", "flac", "ogg", "aac", "wma"]);
+
+export function detectConverterGroup(ext: string): ConverterGroupId {
+  const normalized = (ext || "").toLowerCase().replace(/^\./, "");
+  if (IMAGE_EXTS.has(normalized)) return "img";
+  if (VIDEO_EXTS.has(normalized)) return "vid";
+  if (AUDIO_EXTS.has(normalized)) return "aud";
+  return "doc";
+}
+
+// Co tep thi lay giao dinh dang dich that; khi trong thi hien 6 lat mac dinh cua nhom dang chon
+export function resolveDonutTargets(fileNames: string[], group: ConverterGroupId): TargetOption[] {
+  if (fileNames.length > 0) return computeCommonTargets(fileNames);
+  const found = CONVERTER_GROUPS.find((g) => g.id === group) ?? CONVERTER_GROUPS[0];
+  return found.slices;
+}
