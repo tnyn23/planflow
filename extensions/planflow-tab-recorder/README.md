@@ -1,4 +1,4 @@
-# PlanFlow 1-Tab Recorder — Hướng dẫn cài đặt cực dễ (cho người mới)
+# PlanFlow One Tab — Hướng dẫn cài đặt cực dễ (cho người mới)
 
 Tiện ích nhỏ gọn giúp ghi âm hoặc quay video **đúng 1 tab trình duyệt duy nhất** (ví dụ: Google Meet, Teams Web, Zoom Web). Bạn có thể vừa họp vừa mở nhạc YouTube ở tab khác mà bản ghi **không bị dính nhạc**.
 
@@ -9,7 +9,7 @@ Tiện ích nhỏ gọn giúp ghi âm hoặc quay video **đúng 1 tab trình du
 ## Cách cài đặt (4 bước đơn giản)
 
 ### Bước 1: Mở thư mục chứa tiện ích
-- Mở ứng dụng **PlanFlow Desktop** → chọn mục **Họp & Bóc băng** → bấm **1 Tab (Extension)**.
+- Mở ứng dụng **PlanFlow Desktop** → chọn mục **Họp & Bóc băng → Ghi phiên mới** → bấm nút ghi tròn cam → chọn tab **One Tab**.
 - Bấm nút **Mở thư mục** (hoặc **Sao chép đường dẫn**).
 - Thư mục cần chọn tên là `planflow-tab-recorder`.
 
@@ -30,7 +30,7 @@ Tiện ích nhỏ gọn giúp ghi âm hoặc quay video **đúng 1 tab trình du
 ### Bước 4: Nạp tiện ích và ghim lên thanh công cụ
 1. Bấm nút **Tải tiện ích đã giải nén** *(Load unpacked)* (hoặc *Tải giải nén* trên Edge).
 2. Chọn đúng thư mục `planflow-tab-recorder` ở Bước 1 → bấm **Select Folder** *(Chọn thư mục)*.
-3. **Ghim nút ra ngoài để lần sau dùng 1 bấm:** nhìn lên góc trên cùng bên phải trình duyệt → bấm biểu tượng **mảnh ghép** *(Extensions)* → bấm biểu tượng **chiếc ghim** cạnh **PlanFlow 1-Tab Recorder**.
+3. **Ghim nút ra ngoài để lần sau dùng 1 bấm:** nhìn lên góc trên cùng bên phải trình duyệt → bấm biểu tượng **mảnh ghép** *(Extensions)* → bấm biểu tượng **chiếc ghim** cạnh **PlanFlow One Tab**.
 
 ---
 
@@ -38,8 +38,8 @@ Tiện ích nhỏ gọn giúp ghi âm hoặc quay video **đúng 1 tab trình du
 1. Mở sẵn **PlanFlow Desktop**.
 2. Mở đúng tab cuộc họp (Google Meet, Teams, Zoom Web...).
 3. Bấm biểu tượng **PlanFlow** vừa ghim ở góc trên bên phải trình duyệt.
-4. Thấy chấm xanh **Đã nối** → chọn **Ghi âm (nhẹ)** hoặc **Quay video** → bấm **Ghi riêng tab này**.
-5. Khi họp xong, bấm **Dừng & Gửi về PlanFlow** — biên bản và bản ghi sẽ tự xuất hiện trong **Kho biên bản**.
+4. Thấy chấm xanh **Đã nối** → chọn **Ghi âm (nhẹ)** hoặc **Quay video** → (tùy chọn) gạt công tắc **Thu kèm Mic** nếu muốn thu cả giọng bạn (đồng bộ 2 chiều với PlanFlow Desktop qua WASAPI Mic) → bấm **Ghi riêng tab này**.
+5. Khi họp xong, bấm **Dừng & Gửi về PlanFlow** — biên bản và bản ghi sẽ tự xuất hiện trong **Họp & Bóc băng → Lưu trữ biên bản**.
 
 ---
 

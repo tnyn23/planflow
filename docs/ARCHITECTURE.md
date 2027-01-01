@@ -341,12 +341,18 @@ Mọi Tauri Command trả về `Result<T, ApiError>`, trong đó `ApiError` đư
 
 | Nhóm Command | Các lệnh IPC chính (`invoke`) | Sự kiện đẩy về UI (`listen`) |
 |---|---|---|
-| **Tasks & Timebox** | `tasks_list_by_day`, `tasks_list_week`, `tasks_count_yesterday_unfinished`, `tasks_quick_capture`, `tasks_manual_update`, `tasks_unlock_field`, `tasks_soft_delete`, `tasks_rollover_yesterday` *(v0.2+: `pomodoro_log_session`)* | `planflow://work-item-changed` |
-| **Milestones & Calendar** | `milestones_list`, `milestones_create`, `milestones_update`, `milestones_soft_delete` *(v0.2+: `calendar_month_with_lunar`, `calendar_export_ics`, `calendar_import_ics`)* | `planflow://milestone-changed` |
-| **Notes & Markdown** | *(v0.2+)* `notes_list_paginated`, `notes_get_with_backlinks`, `notes_save`, `notes_upload_attachment`, `notes_sync_markdown_folder`, `reading_list_upsert` | `planflow://note-synced` |
-| **Habits, Mood & Wins** | *(v0.2–v0.3)* `habits_heatmap_5w`, `habits_toggle_log`, `mood_upsert_today`, `wins_list_and_export`, `dashboard_summary` | `planflow://dashboard-refresh` |
-| **AI Review & Chat** | `ai_run_daily_review`, `ai_get_latest_review`, `ai_apply_suggestion` *(v0.3+: `ai_backplan_milestone`, `ai_decompose_task`, `ai_chat_send`, `ai_token_usage_summary`)* | `planflow://ai-stream-chunk` |
-| **Settings & Backup** | `settings_get`, `settings_update` *(v0.3–v0.4: `secrets_save_api_key_dpapi`, `backup_create_snapshot`, `backup_export_zip`, `backup_import_zip`, `trash_list`, `trash_restore`, `report_export_a4_pdf`)* | `planflow://theme-auto-switched` |
+| **Tasks & Timebox** | `tasks_list_by_day`, `tasks_list_week`, `tasks_count_yesterday_unfinished`, `tasks_quick_capture`, `tasks_manual_update`, `tasks_unlock_field`, `tasks_soft_delete`, `tasks_restore`, `tasks_rollover_yesterday` *(hỗ trợ `target_date` tùy chọn)* | `planflow:data-updated` |
+| **Milestones & Calendar** | `milestones_list`, `milestones_create`, `milestones_update`, `milestones_soft_delete` | `planflow:data-updated` |
+| **AI Brain & Learning** | `ai_chat` *(nhận `page_context`, trả `actions[]` + `follow_ups[]`)*, `ai_run_daily_review`, `ai_get_latest_review`, `ai_apply_suggestion`, `ai_rewrite_note`, `ai_transcribe_audio`, `ai_plan_milestone`, `ai_reclassify_task`, `ai_get_config`, `ai_save_config`, `ai_set_api_key`, `ai_clear_api_key`, `ai_test_connection`, `ai_get_token_usage`, `ai_list_learning_examples`, `ai_add_learning_example`, `ai_delete_learning_example` | — |
+| **Meetings & One Tab Bridge** | `meeting_list_windows`, `meeting_list_screens`, `meeting_get_status`, `meeting_start_app_recording` *(nhận `hwnd` cho FFmpeg `gfxcapture`)*, `meeting_start_screen_recording`, `meeting_stop_app_recording`, `meeting_stop_tab_recording`, `meeting_set_include_mic`, `meeting_process_recording`, `meeting_reprocess_record`, `meeting_list_records`, `meeting_rename_record`, `meeting_delete_record`, `meeting_export_docx`, `meeting_get_media_url`, `meeting_get_extension_info`, `meeting_open_extension_folder` | `planflow:meeting-tab-uploaded` |
+| **Converter & Donut Overlay** | `converter_get_engines`, `converter_convert_file`, `converter_extract_document`, `converter_fetch_url_image`, `converter_open_in_explorer`, `donut_hide`, `donut_set_busy` | `planflow:donut-show` |
+| **Settings, Workspace & Backup** | `settings_get`, `settings_update`, `workspace_get_blob`, `workspace_set_blob`, `workspace_seed_starter_data`, `desktop_get_prefs`, `desktop_save_prefs`, `desktop_send_test_notification`, `quick_capture_hide`, `quick_capture_notify_saved`, `trash_list`, `trash_restore_task`, `trash_purge_task`, `trash_restore_milestone`, `trash_purge_milestone`, `backup_list_snapshots`, `backup_create_snapshot_now`, `backup_import_json`, `open_external_url` | — |
+
+> **Ghi chú lưu trữ `workspace_blobs` & Bảo mật Key:**
+> - `planflow_workspace_extras_v2`: lưu Ghi chú, Nhật ký, Link tham khảo, Lịch đánh dấu và lịch sử chat **Bộ não PlanFlow** (được `ai_review_application` đọc trực tiếp qua `SettingsModuleApi::get_workspace_blob`).
+> - `planflow_meetings_v1`: lưu danh sách biên bản họp, quyết định chính, action items và transcript bóc băng.
+> - API Key của Gemini / OpenAI được lưu trong **Windows Credential Manager** qua crate `keyring` (không lưu trong SQLite hoặc file backup JSON).
+> - `ai_connection_config` hỗ trợ cờ `persona_v2_migrated` để tự động chuyển 1 lần từ `strict_mentor` sang `companion_mentor` và tôn trọng mọi lần chọn lại thủ công sau đó.
 
 ---
 

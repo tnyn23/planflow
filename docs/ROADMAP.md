@@ -1,6 +1,6 @@
-# Lộ trình Phát hành: PlanFlow (`v0.1` → `v0.4`)
+# Lộ trình Phát hành: PlanFlow (`v0.1` → `v0.7`)
 
-Lộ trình chia sản phẩm thành **4 mốc phát hành tăng dần** — mỗi mốc đều tạo ra phiên bản `PlanFlow.exe` chạy thật, vượt qua toàn bộ Quality Gates (`cargo fmt`, `cargo clippy -- -D warnings`, `cargo test --workspace`, `npm run typecheck`, `npm run build`, `/ponytail-review`).
+Lộ trình chia sản phẩm thành các mốc phát hành tăng dần — mỗi mốc đều tạo ra phiên bản `PlanFlow.exe` chạy thật, vượt qua toàn bộ Quality Gates (`cargo fmt`, `cargo clippy -- -D warnings`, `cargo test --workspace`, `npm run typecheck`, `npm test`, `npm run build`).
 
 ---
 
@@ -85,3 +85,31 @@ Lộ trình chia sản phẩm thành **4 mốc phát hành tăng dần** — m�
 - **Lõi Rust (`src-tauri/src/converter.rs`):** Kết hợp crate thuần Rust (`image`, `calamine`, `rust_xlsxwriter`, `zip`, `base64`) + **MS Office COM** an toàn (truyền đường dẫn qua biến môi trường `PF_IN`/`PF_OUT`) + **FFmpeg** (ẩn cửa sổ CMD, gọi trực tiếp không qua shell) + đóng gói ảnh thành PDF 1.4, xuất `HTML5` / `EPUB` / `JSON`.
 - **AI tự đọc tài liệu & Xuất Word trong Ghi chú:** Kéo thả `.docx` / `.xlsx` / `.xls` / `.ods` / `.csv` vào Ghi chú sẽ tự bóc nội dung gửi sang AI tóm tắt & trích đầu việc ở cột `Bản AI gợi ý`; thêm nút **Xuất Word (`.docx`)** ngay trên thanh đầu Ghi chú.
 - **Vòng tròn Donut `Ctrl + Kéo` toàn Windows (Mức 2 — đầy đủ 4 nhóm kiểu Filee):** Thêm cửa sổ trong suốt không viền `donut-overlay` (`340×340`, `index.html?mode=donut`), luồng nền `src-tauri/src/donut_trigger.rs` dùng `device_query` phát hiện cử chỉ giữ `Ctrl + Kéo >= 22px` để hiện vòng tròn ngay tại con trỏ (kèm phím tắt `Alt+Shift+D` và công tắc bật/tắt trong Cài đặt & trang `Đổi file`). Hỗ trợ đầy đủ 4 nhóm: **Tài liệu** (`PDF`, `DOCX`, `HTML`, `TXT`, `MD`, `EPUB`, `CSV`, `XLSX`, `JSON`), **Ảnh/HEIC** (`PNG`, `JPG`, `JPG 70%`, `WEBP`, `BMP`, `ICO`, `TIFF`, `GIF`, `PDF`), **Video** (`MP4`, `MP4 720p`, `WEBM`, `MOV`, `MKV`, `AVI`, `GIF`, `MP3`) và **Âm thanh** (`MP3`, `WAV`, `M4A`, `OGG`, `FLAC`). Khi đang chuyển đổi, vòng ngoài tự thu gọn mượt mà để lại vòng tiến độ `%` → tick xanh lá và lưu file mới ngay cạnh file gốc.
+
+---
+
+## Mốc `v0.6.1` — Timebox Linh hoạt, Giao diện Tinh gọn (Bento 3E / Master-Detail / Converter 3B) & Bảo mật — *Đã triển khai*
+
+- **Timebox thông minh & nhận diện ngày/giờ tiếng Việt:** tự phân tích thứ/ngày/giờ tự nhiên từ ghi chú và ô thêm việc, tách rõ việc có giờ vs việc chưa xếp giờ, chặn trùng giờ & trùng tiêu đề cùng ngày, bổ sung vạch giờ thời gian thực (`Now Line`).
+- **Tinh gọn toàn hệ thống giao diện:**
+  - **Tổng quan (Dashboard Bento 3E):** tập trung nhịp độ 7 ngày, cân bằng 5 mảng và mốc quan trọng (bỏ thả cảm xúc và chrome Lv/XP).
+  - **Kế hoạch:** Lịch cách 5 (nhẹ nhàng, không còn nhập/xuất `.ics`), Tuần cách C, Hôm nay cách E (bỏ cảnh báo quá tải & banner đẩy khung).
+  - **Ghi chú (Master-Detail):** dán nội dung sạch, link tham khảo đếm riêng theo từng ghi chú, xóa tag thừa trên task trùng nhóm màu.
+  - **Đổi file (Converter 3B):** thanh 4 nhóm thông minh kèm hiệu ứng mượt hơn, gỡ bỏ thư viện `motion` không còn dùng và code chết.
+- **Bảo mật & Đóng gói Windows:** bật Tauri CSP, chặn SSRF khi tải ảnh URL, chống Zip Bomb khi đọc DOCX, nâng cấp crate sạch RustSec (`rusqlite 0.44`, `calamine 0.41`, `rust_xlsxwriter 0.108`, `zip 9`), bật tùy chọn khởi động cùng Windows (`autostart`) và cấu hình release installer.
+
+---
+
+## Mốc `v0.7` — Họp & Bóc băng (`One Tab` / WASAPI / `gfxcapture` / Word) & Bộ não PlanFlow (`Người bạn & Người thầy`) — *Đã triển khai*
+
+- **Họp & Bóc băng (`MeetingsView` — `Ghi phiên mới` & `Lưu trữ biên bản`):**
+  - Ghi âm/video cô lập đúng 1 nguồn: **One Tab** (Extension Chrome/Edge kèm bridge cục bộ kiểm tra Origin/Header), **Cửa sổ ứng dụng** (WASAPI Process Loopback + FFmpeg `gfxcapture` khắc phục đen màn hình GPU), **Toàn màn hình** (đa màn hình kèm ảnh xem trước trực tiếp), **Tệp có sẵn**.
+  - Thu kèm Mic song song qua WASAPI Mic và trộn tự động (`amix normalize=0`).
+  - Bóc băng tiếng Việt có mốc thời gian, tóm tắt theo ngữ cảnh ngành/chỉ dẫn tùy chọn qua Gemini AI, xuất **Microsoft Word (`.docx` OOXML)** và lưu thành Ghi chú.
+  - Điều hướng sidebar 2 mục con (`Ghi phiên mới` / `Lưu trữ biên bản`), pre-open SQLite `AppState` chống race condition khi khởi động.
+- **Bộ não PlanFlow — Người bạn & Người thầy (`Ctrl+J`):**
+  - Phong cách mặc định mới `companion_mentor` (tự động migrate 1 lần từ `strict_mentor`, vẫn giữ đủ 4 phong cách trong `Cài đặt → Dạy AI`).
+  - Đọc trực tiếp dữ liệu toàn ứng dụng: Timebox + khoảng giờ trống (`08:00–22:00`), cân bằng 5 mảng tuần, Ghi chú đang mở/liên quan, Biên bản họp gần đây.
+  - Trả về **hành động 1-click** có lớp kiểm chứng chặn AI bịa ID (`add_task`, `open_note`, `open_meeting`, `open_tab`) và **câu hỏi gợi mở tiếp nối**.
+  - Giao diện 2 tab tách biệt **`Hội thoại`** / **`Nhìn lại ngày`** (1 vùng cuộn duy nhất, bỏ điểm số `xx/100`).
+- **Dời việc tồn linh hoạt (`Rollover`):** chọn ngày đích bất kỳ khi dời 1 việc hoặc dời toàn bộ việc tồn chưa hoàn thành.
