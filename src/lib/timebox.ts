@@ -216,3 +216,42 @@ export function planSmartTimebox(
 
   return placements;
 }
+
+export interface ExplicitTimeboxTaskLike extends TimeboxTaskLike {
+  title: string;
+  status: string;
+}
+
+export interface ExplicitTimeboxPlacement {
+  id: string;
+  startMin: number;
+  hasConflict: boolean;
+}
+
+// Chi tu dong chen cac viec co ghi ro gio trong tieu de vao dung gio do; bo qua viec khong ghi gio de nguoi dung xep tay
+export function planExplicitTimebox(
+  tasks: ExplicitTimeboxTaskLike[],
+  inferStartMin: (title: string) => number | null,
+): ExplicitTimeboxPlacement[] {
+  const busy: [number, number][] = tasks
+    .filter(
+      (t): t is ExplicitTimeboxTaskLike & { timebox_start_min: number } =>
+        t.status !== "done" && t.timebox_start_min !== null,
+    )
+    .map((t): [number, number] => [
+      t.timebox_start_min,
+      t.timebox_start_min + Math.max(15, t.estimate_minutes ?? 30),
+    ]);
+
+  const placements: ExplicitTimeboxPlacement[] = [];
+  for (const task of tasks) {
+    if (task.status === "done" || task.timebox_start_min !== null) continue;
+    const startMin = inferStartMin(task.title);
+    if (startMin === null) continue;
+    const endMin = startMin + Math.max(15, task.estimate_minutes ?? 30);
+    const hasConflict = busy.some(([bs, be]) => startMin < be && endMin > bs);
+    placements.push({ id: task.id, startMin, hasConflict });
+    busy.push([startMin, endMin]);
+  }
+  return placements;
+}

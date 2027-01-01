@@ -2,13 +2,20 @@
 import { create } from "zustand";
 
 import {
+  findDuplicateTaskInDay,
+  findTimeboxConflict,
+  formatDateActionLabel,
+  inferPlannedDateFromText,
+  inferTimeboxStartFromText,
+} from "../lib/dateParser";
+import {
   AiNoteMode,
   escapeHtml,
   NoteKind,
   PaperThemeId,
   playCrispPop,
 } from "../lib/helpers";
-import type { TimeboxPrefs } from "../lib/timebox";
+import { formatMinsToHHMM, type TimeboxPrefs } from "../lib/timebox";
 import {
   AiConfigDto,
   AiConnectionTestDto,
@@ -328,7 +335,6 @@ interface PlanFlowState {
   aiChatLoading: boolean;
   planningMilestoneId: string | null;
   reclassifyingTaskId: string | null;
-  breakingDownTaskId: string | null;
   trashTasks: WorkItemDto[];
   trashMilestones: MilestoneDto[];
   snapshots: BackupSnapshotInfo[];
@@ -362,11 +368,15 @@ interface PlanFlowState {
   refreshAll: () => Promise<void>;
   reloadExtras: () => Promise<void>;
   refreshAiMeta: () => Promise<void>;
-  quickCapture: (rawInput: string, quadrant?: string, plannedDateOverride?: string | null) => Promise<void>;
+  quickCapture: (
+    rawInput: string,
+    quadrant?: string,
+    plannedDateOverride?: string | null,
+    onAfterUndo?: () => Promise<void> | void,
+  ) => Promise<void>;
   manualUpdateTask: (req: ManualUpdateTaskRequest, toastMsg?: string) => Promise<void>;
   unlockTaskField: (id: string, field: string) => Promise<void>;
   reclassifyTask: (id: string) => Promise<void>;
-  breakDownTask: (id: string) => Promise<void>;
   softDeleteTask: (id: string) => Promise<void>;
   rolloverYesterday: () => Promise<void>;
 
@@ -456,6 +466,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     lead_minutes: 10,
     minimize_to_tray: true,
     ctrl_drag_donut: true,
+    launch_at_login: false,
     active_shortcut: "",
   },
   aiConfig: {
@@ -485,7 +496,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   aiChatLoading: false,
   planningMilestoneId: null,
   reclassifyingTaskId: null,
-  breakingDownTaskId: null,
   trashTasks: [],
   trashMilestones: [],
   snapshots: [],
@@ -629,20 +639,53 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
   },
 
-  quickCapture: async (rawInput, quadrant, plannedDateOverride) => {
+  quickCapture: async (rawInput, quadrant, plannedDateOverride, onAfterUndo) => {
     const trimmed = rawInput.trim();
     if (!trimmed) return;
     const autoClassify = get().settings.auto_classify_on_add;
+    const todayIso = formatLocalIsoDate(new Date());
+    const inferred =
+      plannedDateOverride === undefined && quadrant !== "someday"
+        ? inferPlannedDateFromText(trimmed, todayIso, get().selectedDate)
+        : null;
     const targetDate =
       plannedDateOverride !== undefined
         ? plannedDateOverride
         : quadrant === "someday"
           ? null
-          : get().selectedDate;
+          : inferred?.iso ?? get().selectedDate;
+    const destLabel =
+      targetDate && (targetDate !== get().selectedDate || (inferred?.matched && targetDate !== todayIso))
+        ? formatDateActionLabel(targetDate, todayIso)
+        : null;
+    const inferredStartMin = targetDate ? inferTimeboxStartFromText(trimmed) : null;
+    const existingTasks = get().weekTasks;
+
+    if (targetDate !== null) {
+      const dup = findDuplicateTaskInDay(existingTasks, targetDate, trimmed);
+      if (dup) {
+        get().pushToast(
+          `Việc "${dup.title}" đã có trong ${formatDateActionLabel(targetDate, todayIso)}`,
+        );
+        return;
+      }
+    }
+
+    const formatConflictToast = (hhmm: string, conflictTitle: string) => {
+      const shortTitle =
+        conflictTitle.length > 34 ? `${conflictTitle.slice(0, 33)}…` : conflictTitle;
+      return `Trùng giờ ${hhmm}${destLabel ? ` (${destLabel})` : ""} với "${shortTitle}" — đã lưu vào mục Chưa xếp giờ để bạn chọn giờ khác`;
+    };
 
     if (!isTauriRuntime()) {
+      const newId = `t-${Date.now()}`;
+      const conflict =
+        inferredStartMin !== null
+          ? findTimeboxConflict(existingTasks, targetDate, inferredStartMin, 45, newId)
+          : null;
+      const assignedStartMin = conflict ? null : inferredStartMin;
       const newTask: WorkItemDto = {
-        id: `t-${Date.now()}`,
+        id: newId,
         milestone_id: null,
         title: trimmed,
         description_md: "",
@@ -654,7 +697,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
         is_mit: false,
         estimate_minutes: 45,
         planned_date: targetDate,
-        timebox_start_min: null,
+        timebox_start_min: assignedStartMin,
         waiting_for_person: null,
         waiting_since_utc: null,
         waiting_days: null,
@@ -669,11 +712,20 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
       saveBrowserFallback(get().weekTasks, get().milestones);
       await get().refreshAll();
       playCrispPop(get().settings.sound_enabled);
-      get().pushToast(`Đã thêm "${newTask.title}"`, {
+      const toastMsg =
+        inferredStartMin !== null && conflict
+          ? formatConflictToast(formatMinsToHHMM(inferredStartMin), conflict.title)
+          : assignedStartMin !== null
+            ? `Đã xếp ${formatMinsToHHMM(assignedStartMin)} ${destLabel ?? "Hôm nay"} • ${newTask.priority} • 45m`
+            : destLabel
+              ? `Đã thêm vào ${destLabel}: "${newTask.title}"`
+              : `Đã thêm "${newTask.title}"`;
+      get().pushToast(toastMsg, {
         onUndo: async () => {
           set({ weekTasks: prev });
           saveBrowserFallback(prev, get().milestones);
           await get().refreshAll();
+          if (onAfterUndo) await onAfterUndo();
         },
       });
       return;
@@ -686,20 +738,39 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
         default_quadrant: quadrant ?? null,
         auto_classify: autoClassify,
       });
+      const estMins = created.estimate_minutes ?? 45;
+      const conflict =
+        inferredStartMin !== null && created.timebox_start_min === null
+          ? findTimeboxConflict(existingTasks, targetDate, inferredStartMin, estMins, created.id)
+          : null;
+      const shouldAssignStart =
+        inferredStartMin !== null && created.timebox_start_min === null && !conflict;
+      if (shouldAssignStart) {
+        await ipc.tasksManualUpdate({ id: created.id, timebox_start_min: inferredStartMin });
+      }
       set({ errorBanner: null });
       await get().refreshAll();
       playCrispPop(get().settings.sound_enabled);
-      get().pushToast(
-        autoClassify
-          ? `AI tự phân: ${created.priority} • ${created.estimate_minutes ?? 45}m`
-          : `Đã thêm "${created.title}"`,
-        {
-          onUndo: async () => {
-            await ipc.tasksSoftDelete(created.id);
-            await get().refreshAll();
-          },
+      const finalStartMin = shouldAssignStart ? inferredStartMin : created.timebox_start_min;
+      const toastMsg =
+        inferredStartMin !== null && conflict
+          ? formatConflictToast(formatMinsToHHMM(inferredStartMin), conflict.title)
+          : finalStartMin !== null
+            ? `Đã xếp ${formatMinsToHHMM(finalStartMin)} ${destLabel ?? "Hôm nay"} • ${created.priority} • ${estMins}m`
+            : autoClassify
+              ? destLabel
+                ? `Đã xếp vào ${destLabel} • ${created.priority} • ${estMins}m`
+                : `AI tự phân: ${created.priority} • ${estMins}m`
+              : destLabel
+                ? `Đã thêm vào ${destLabel}: "${created.title}"`
+                : `Đã thêm "${created.title}"`;
+      get().pushToast(toastMsg, {
+        onUndo: async () => {
+          await ipc.tasksSoftDelete(created.id);
+          await get().refreshAll();
+          if (onAfterUndo) await onAfterUndo();
         },
-      );
+      });
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
     }
@@ -1299,44 +1370,6 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
       );
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
-    }
-  },
-
-  breakDownTask: async (id) => {
-    if (!isTauriRuntime()) {
-      const parent = get().weekTasks.find((t) => t.id === id);
-      if (!parent) return;
-      const est = Math.max(15, Math.round((parent.estimate_minutes ?? 60) / 3));
-      const now = Date.now();
-      const subs: WorkItemDto[] = ["Chuẩn bị", "Thực hiện phần lõi", "Rà soát & hoàn thiện"].map(
-        (step, idx) => ({
-          ...parent,
-          id: `sub-${now}-${idx}`,
-          title: `${step}: ${parent.title}`,
-          is_mit: false,
-          status: "todo",
-          estimate_minutes: est,
-          locked_fields: [],
-          manual_override_mask: 0,
-        }),
-      );
-      set((s) => ({ weekTasks: [...s.weekTasks, ...subs] }));
-      await get().refreshAll();
-      get().pushToast("Đã tách 3 bước nhỏ (xem thử offline)");
-      return;
-    }
-    set({ breakingDownTaskId: id, errorBanner: null });
-    try {
-      const res = await ipc.aiBreakDownTask(id);
-      await Promise.all([get().refreshAll(), get().refreshAiMeta()]);
-      playCrispPop(get().settings.sound_enabled);
-      get().pushToast(
-        `AI (${res.provider_used}) đã tách ${res.created_tasks.length} bước nhỏ`,
-      );
-    } catch (err) {
-      set({ errorBanner: formatApiError(err) });
-    } finally {
-      set({ breakingDownTaskId: null });
     }
   },
 

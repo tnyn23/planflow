@@ -63,11 +63,9 @@ export function TaskCard({
   const {
     selectedDate,
     reclassifyingTaskId,
-    breakingDownTaskId,
     manualUpdateTask,
     unlockTaskField,
     reclassifyTask,
-    breakDownTask,
     softDeleteTask,
     setPomoTaskTitle,
     pushToast,
@@ -232,13 +230,13 @@ export function TaskCard({
             >
               {task.title}
             </div>
-            {(reclassifyingTaskId === task.id || breakingDownTaskId === task.id) && (
+            {reclassifyingTaskId === task.id && (
               <span
                 className="inline-flex flex-none items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold"
                 style={{ backgroundColor: "rgba(139,92,246,0.14)", color: "var(--pf-purple)" }}
               >
                 <AiSpinner size={10} />
-                {breakingDownTaskId === task.id ? "AI đang tách 3 bước..." : "AI đang phân loại..."}
+                AI đang phân loại...
               </span>
             )}
           </div>
@@ -690,20 +688,6 @@ export function TaskCard({
                 >
                   <MagicStick3 weight="BoldDuotone" size={14} color="#7c3aed" />
                   AI phân loại lại
-                </button>
-
-                <button
-                  type="button"
-                  disabled={breakingDownTaskId === task.id}
-                  onClick={() => {
-                    setOpenMenu(null);
-                    void breakDownTask(task.id);
-                  }}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold hover:bg-black/5 disabled:opacity-50"
-                  style={{ color: "#7c3aed" }}
-                >
-                  <MagicStick3 weight="BoldDuotone" size={14} color="#7c3aed" />
-                  AI tách 3 bước nhỏ (X5)
                 </button>
 
                 <button

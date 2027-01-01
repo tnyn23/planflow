@@ -1,6 +1,12 @@
 // Cua so ghi nhanh toan Windows (G1): hien noi khi bam phim tat toan cuc, luu Viec hom nay hoac Ghi chu nhanh
 import { useEffect, useRef, useState } from "react";
 
+import {
+  findDuplicateTaskInDay,
+  findTimeboxConflict,
+  inferPlannedDateFromText,
+  inferTimeboxStartFromText,
+} from "../../lib/dateParser";
 import { escapeHtml } from "../../lib/helpers";
 import { formatApiError, ipc, isTauriRuntime } from "../../lib/ipc";
 import {
@@ -121,11 +127,27 @@ export function QuickCaptureWindow() {
     try {
       if (mode === "task") {
         if (isTauriRuntime()) {
-          await ipc.tasksQuickCapture({
+          const todayIso = formatLocalIsoDate(new Date());
+          const inferred = inferPlannedDateFromText(cleaned, todayIso, todayIso);
+          const inferredStartMin = inferTimeboxStartFromText(cleaned);
+          const dayItems = await ipc.tasksListByDay(inferred.iso);
+          if (findDuplicateTaskInDay(dayItems, inferred.iso, cleaned)) {
+            setError("Công việc này đã có sẵn trong ngày đó.");
+            return;
+          }
+          const created = await ipc.tasksQuickCapture({
             raw_input: cleaned,
-            planned_date: formatLocalIsoDate(new Date()),
+            planned_date: inferred.iso,
             auto_classify: true,
           });
+          const estMins = created.estimate_minutes ?? 45;
+          if (
+            inferredStartMin !== null &&
+            created.timebox_start_min === null &&
+            !findTimeboxConflict(dayItems, inferred.iso, inferredStartMin, estMins, created.id)
+          ) {
+            await ipc.tasksManualUpdate({ id: created.id, timebox_start_min: inferredStartMin });
+          }
         }
       } else {
         await saveNoteLine(cleaned);

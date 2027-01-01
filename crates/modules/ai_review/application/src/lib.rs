@@ -364,6 +364,24 @@ impl AiReviewService {
         format_unix_days_iso(vn_day)
     }
 
+    fn today_vn_context(&self) -> String {
+        let now = self.clock.now_utc_ms();
+        let vn_day = (now + VN_OFFSET_MS).div_euclid(MS_PER_DAY);
+        let iso = format_unix_days_iso(vn_day);
+        let dow = vn_weekday_label(vn_day);
+        let mut parts = iso.split('-');
+        let y = parts.next().unwrap_or("2027");
+        let m = parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(1);
+        let d = parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(1);
+        format!("{dow} ngày {d}/{m}/{y} ({iso})")
+    }
+
     fn estimate_cost_usd(provider: &str, prompt_tokens: i64, completion_tokens: i64) -> f64 {
         if provider == "ollama" || provider == "offline" {
             return 0.0;
@@ -879,8 +897,9 @@ impl AiReviewModuleApi for AiReviewService {
             _ => "biên tập lại thành các đoạn văn mạch lạc, tự chia xuống dòng hợp lý, loại bỏ lặp từ/câu thừa và in đậm mốc giờ/người phụ trách (dùng <p>, <b>)",
         };
 
+        let today_ctx = self.today_vn_context();
         let user_prompt = format!(
-            "Biên tập ghi chú dưới đây bằng tiếng Việt tự nhiên theo kiểu {mode_desc}. KHÔNG copy nguyên xi câu lặp lại, KHÔNG đưa tiêu đề mục vào danh sách tasks. Chỉ dùng thẻ HTML cơ bản (<p>, <h3>, <h4>, <ol>, <ul>, <li>, <b>, <i>), tuyệt đối không dùng script hay style.\nTrả về JSON đúng mẫu:\n{{\"html\": \"<h3>...</h3>...\", \"tasks\": [\"Đầu việc hành động ngắn gọn 1\", \"Đầu việc 2\"]}}\n\nNội dung gốc:\n{cleaned}"
+            "Hôm nay là {today_ctx}. Biên tập ghi chú dưới đây bằng tiếng Việt tự nhiên theo kiểu {mode_desc}. KHÔNG copy nguyên xi câu lặp lại, KHÔNG đưa tiêu đề mục vào danh sách tasks. Nếu nội dung nhắc đến thứ hoặc ngày (VD: Thứ 7, Chủ nhật, ngày mai, 5/1...), BẮT BUỘC tính đúng ngày tương ứng và gắn vào đầu từng phần tử trong mảng tasks (VD: \"T7 (02/01): Chạy bền 5km\", \"CN (03/01): Nộp bản thảo\"). Chỉ dùng thẻ HTML cơ bản (<p>, <h3>, <h4>, <ol>, <ul>, <li>, <b>, <i>), tuyệt đối không dùng script hay style.\nTrả về JSON đúng mẫu:\n{{\"html\": \"<h3>...</h3>...\", \"tasks\": [\"Đầu việc hành động ngắn gọn 1\", \"Đầu việc 2\"]}}\n\nNội dung gốc:\n{cleaned}"
         );
 
         match self.try_call_llm("rewrite_note", user_prompt, true, None)? {
@@ -927,8 +946,9 @@ impl AiReviewModuleApi for AiReviewService {
             });
         }
 
+        let today_ctx = self.today_vn_context();
         let user_prompt = format!(
-            "Hãy nghe kỹ đoạn ghi âm đính kèm (tệp \"{file_name}\"). Nếu trong đoạn âm thanh có giọng nói, hãy xuất lời tiếng Việt chính xác (transcript). Nếu chỉ là tiếng nhạc/không có lời nói, hãy ghi rõ trong transcript là \"(Đoạn âm thanh chỉ có nhạc/âm nền, không có lời nói)\". Sau đó biên tập thành HTML sạch theo kiểu '{mode}' (chỉ dùng <p>, <h4>, <ul>, <li>, <b>) và trích xuất tối đa 4 đầu việc cụ thể (để mảng rỗng nếu không có lời nói).\nTrả về JSON:\n{{\"transcript\": \"...\", \"html\": \"...\", \"tasks\": [\"...\"]}}"
+            "Hôm nay là {today_ctx}. Hãy nghe kỹ đoạn ghi âm đính kèm (tệp \"{file_name}\"). Nếu trong đoạn âm thanh có giọng nói, hãy xuất lời tiếng Việt chính xác (transcript). Nếu chỉ là tiếng nhạc/không có lời nói, hãy ghi rõ trong transcript là \"(Đoạn âm thanh chỉ có nhạc/âm nền, không có lời nói)\". Sau đó biên tập thành HTML sạch theo kiểu '{mode}' (chỉ dùng <p>, <h4>, <ul>, <li>, <b>) và trích xuất tối đa 4 đầu việc cụ thể (để mảng rỗng nếu không có lời nói). Nếu nội dung nhắc đến thứ hoặc ngày (VD: Thứ 7, Chủ nhật, ngày mai, 5/1...), BẮT BUỘC tính đúng ngày tương ứng và gắn vào đầu từng phần tử trong mảng tasks (VD: \"T7 (02/01): Chạy bền 5km\", \"CN (03/01): Nộp bản thảo\").\nTrả về JSON:\n{{\"transcript\": \"...\", \"html\": \"...\", \"tasks\": [\"...\"]}}"
         );
 
         let audio = Some(AiAudioAttachment {
@@ -1311,10 +1331,30 @@ pub fn distribute_milestone_dates(today_iso: &str, target_iso: &str, count: usiz
         .collect()
 }
 
+fn vn_weekday_label(unix_days: i64) -> &'static str {
+    match (unix_days + 4).rem_euclid(7) {
+        0 => "Chủ nhật",
+        1 => "Thứ 2",
+        2 => "Thứ 3",
+        3 => "Thứ 4",
+        4 => "Thứ 5",
+        5 => "Thứ 6",
+        _ => "Thứ 7",
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vn_weekday_label_matches_known_calendar_dates() {
+        let jan_1_2027 = parse_iso_to_unix_days("2027-01-01").unwrap();
+        assert_eq!(vn_weekday_label(jan_1_2027), "Thứ 6");
+        assert_eq!(vn_weekday_label(jan_1_2027 + 1), "Thứ 7");
+        assert_eq!(vn_weekday_label(jan_1_2027 + 2), "Chủ nhật");
+    }
 
     #[test]
     fn distribute_milestone_dates_spreads_steps_across_available_days() {

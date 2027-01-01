@@ -1,4 +1,5 @@
 // Cac hang so nghiep vu, lich am UTC+7, am thanh 60ms va bo chia dong AI cho Ghi chu
+import { extractDateCueLabel } from "./dateParser.ts";
 import { formatLunarLabel } from "./lunar.ts";
 import type { TaskCategory } from "./ipc.ts";
 
@@ -282,11 +283,35 @@ export function buildAiNoteSuggestion(
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1));
 
   const sentences = roughParts.length ? roughParts : [cleaned];
-  const tasks = sentences
-    .filter((s) =>
-      /(gửi|chốt|nhắc|họp|đặt|chuẩn bị|hoàn thiện|đóng tiền|gọi|mua|duyệt|nộp|chạy bộ)/i.test(s),
-    )
-    .slice(0, 3);
+  const taskActionRe =
+    /(gửi|chốt|nhắc|họp|đặt|chuẩn bị|hoàn thiện|đóng tiền|gọi|mua|duyệt|nộp|chạy bộ|chạy bền|sửa|viết|làm|ôn)/i;
+  const lineTasks: string[] = [];
+  let activeDateCtx: string | null = null;
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^[-•*]\s*/, "");
+    if (!line) continue;
+    const cue = extractDateCueLabel(line);
+    const isHeadingLine = /:$/.test(line) || (Boolean(cue) && line.split(/\s+/).length <= 5);
+    if (isHeadingLine && cue) {
+      activeDateCtx = cue;
+      continue;
+    }
+    if (taskActionRe.test(line)) {
+      const normalizedLine = line.charAt(0).toUpperCase() + line.slice(1);
+      const finalTask =
+        !cue && activeDateCtx ? `${activeDateCtx}: ${normalizedLine}` : normalizedLine;
+      lineTasks.push(finalTask);
+    }
+  }
+  const tasks = (
+    lineTasks.length > 0
+      ? lineTasks
+      : sentences.filter((s) =>
+          /(gửi|chốt|nhắc|họp|đặt|chuẩn bị|hoàn thiện|đóng tiền|gọi|mua|duyệt|nộp|chạy bộ)/i.test(
+            s,
+          ),
+        )
+  ).slice(0, 3);
 
   let html = "";
   if (mode === "bullets") {

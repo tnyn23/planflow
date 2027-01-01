@@ -13,6 +13,7 @@ import {
 } from "../../components/icons/SolarIcons";
 import { SpringDatePicker } from "../../components/lucian/SpringDatePicker";
 import { MessageBoxInput } from "../../components/uiverse/MessageBoxInput";
+import { findTimeboxConflict, inferTimeboxStartFromText } from "../../lib/dateParser";
 import { formatViDate, isoFromYmd, TASK_CATEGORIES } from "../../lib/helpers";
 import type { WorkItemDto } from "../../lib/ipc";
 import {
@@ -22,7 +23,7 @@ import {
   formatMinsToHHMM,
   normalizeTimeboxPrefs,
   parseHHMMToMins,
-  planSmartTimebox,
+  planExplicitTimebox,
   TIMEBOX_PRESETS,
   TimeboxPrefs,
 } from "../../lib/timebox";
@@ -122,10 +123,19 @@ export function DailyView() {
     [timeboxPrefs, dayTasks],
   );
 
-  const overlaps = useMemo(() => detectTimeboxOverlaps(dayTasks), [dayTasks]);
+  const overlaps = useMemo(
+    () => detectTimeboxOverlaps(dayTasks.filter((t) => t.status !== "done")),
+    [dayTasks],
+  );
+  const overlapCount = Object.keys(overlaps).length;
 
   const unboxedTasks = useMemo(
     () => dayTasks.filter((t) => t.timebox_start_min === null && t.status !== "done"),
+    [dayTasks],
+  );
+
+  const explicitUnboxed = useMemo(
+    () => planExplicitTimebox(dayTasks, inferTimeboxStartFromText),
     [dayTasks],
   );
 
@@ -203,6 +213,19 @@ export function DailyView() {
 
     if (occupant && oldStart === null) {
       const shifted = Math.min(1425, clampedTarget + Math.max(15, dragged.estimate_minutes ?? 30));
+      const shiftConflict = findTimeboxConflict(
+        dayTasks.filter((t) => t.id !== dragged.id && t.id !== occupant.id),
+        selectedDate,
+        shifted,
+        Math.max(15, occupant.estimate_minutes ?? 30),
+        occupant.id,
+      );
+      if (shiftConflict) {
+        pushToast(
+          `Không thể xếp vào ${targetLabel} vì dời "${occupant.title}" sẽ trùng "${shiftConflict.title}"`,
+        );
+        return;
+      }
       await manualUpdateTask({ id: dragged.id, timebox_start_min: clampedTarget });
       await manualUpdateTask({ id: occupant.id, timebox_start_min: shifted });
       pushToast(
@@ -211,6 +234,19 @@ export function DailyView() {
       return;
     }
 
+    const conflict = findTimeboxConflict(
+      dayTasks,
+      selectedDate,
+      clampedTarget,
+      Math.max(15, dragged.estimate_minutes ?? 30),
+      dragged.id,
+    );
+    if (conflict) {
+      pushToast(
+        `Không thể xếp vào ${targetLabel} vì trùng khung giờ với "${conflict.title}"`,
+      );
+      return;
+    }
     await manualUpdateTask(
       { id: dragged.id, timebox_start_min: clampedTarget },
       oldStart !== null
@@ -302,26 +338,49 @@ export function DailyView() {
     cleanupDragRef.current = () => finish(false);
   };
 
-  const handleSmartAutoSchedule = async () => {
-    const placements = planSmartTimebox(dayTasks, timeboxPrefs);
-    if (placements.length === 0) {
+  const handlePlaceExplicitTasks = async () => {
+    if (explicitUnboxed.length === 0) {
       pushToast(
-        unboxedTasks.length === 0
-          ? "Mọi việc hôm nay đều đã có khung giờ"
-          : `Không đủ khoảng trống trong khung ${formatMinsToHHMM(timeboxPrefs.startHour * 60)}–${formatMinsToHHMM(timeboxPrefs.endHour * 60)}`,
+        "Không có việc nào ghi sẵn giờ chưa lên trục giờ — các việc chưa có giờ bạn kéo thả xếp tay nhé",
       );
       return;
     }
-    for (const p of placements) {
+    const placed = explicitUnboxed.filter((p) => !p.hasConflict);
+    const blocked = explicitUnboxed.filter((p) => p.hasConflict);
+    for (const p of placed) {
       await manualUpdateTask({ id: p.id, timebox_start_min: p.startMin });
     }
-    pushToast(`Đã tự xếp ${placements.length} việc vào khung giờ trống (chừa nghỉ 15p)`);
+    if (placed.length === 0) {
+      pushToast(
+        `Không thể chèn ${blocked.length} việc vì đều trùng khung giờ đang bận — hãy kéo thả sang giờ trống`,
+      );
+    } else if (blocked.length > 0) {
+      pushToast(
+        `Đã chèn ${placed.length} việc đúng giờ • Bỏ qua ${blocked.length} việc bị trùng khung giờ (giữ ở Chưa xếp giờ)`,
+      );
+    } else {
+      pushToast(`Đã chèn ${placed.length} việc vào đúng mốc giờ đã ghi`);
+    }
   };
 
   const saveExactTime = (taskId: string, hhmm: string) => {
     const mins = parseHHMMToMins(hhmm);
     if (mins === null) {
       pushToast("Giờ không hợp lệ (định dạng HH:MM)");
+      return;
+    }
+    const targetTask = dayTasks.find((t) => t.id === taskId);
+    const conflict = findTimeboxConflict(
+      dayTasks,
+      selectedDate,
+      mins,
+      Math.max(15, targetTask?.estimate_minutes ?? 30),
+      taskId,
+    );
+    if (conflict) {
+      pushToast(
+        `Không thể đặt ${formatMinsToHHMM(mins)} vì trùng khung giờ với "${conflict.title}"`,
+      );
       return;
     }
     setEditTimeTaskId(null);
@@ -564,17 +623,74 @@ export function DailyView() {
 
       {/* Danh sach cong viec + Truc gio Timebox linh hoat */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="flex min-w-0 flex-col gap-2.5 lg:col-span-7">
-          {filteredTasks.length > 0 ? (
-            filteredTasks.map((t) => (
-              <TaskCard
-                key={t.id}
-                task={t}
-                isDragging={dragState?.active === true && dragState.task.id === t.id}
-                onPointerDragStart={startPointerDrag}
-              />
-            ))
-          ) : (
+        <div className="flex min-w-0 flex-col gap-3 lg:col-span-7">
+          {filteredTasks.length > 0 ? (() => {
+            const unscheduledFiltered = filteredTasks.filter(
+              (t) => t.timebox_start_min === null && t.status !== "done",
+            );
+            const scheduledOrDoneFiltered = filteredTasks.filter(
+              (t) => t.timebox_start_min !== null || t.status === "done",
+            );
+            return (
+              <>
+                {unscheduledFiltered.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                      <span
+                        className="text-[11.5px] font-bold"
+                        style={{ color: "var(--pf-muted)" }}
+                      >
+                        Chưa xếp giờ · Kéo thả xếp tay ({unscheduledFiltered.length})
+                      </span>
+                      {explicitUnboxed.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePlaceExplicitTasks()}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold"
+                          style={{
+                            backgroundColor: "var(--pf-accent-soft)",
+                            color: "var(--pf-accent)",
+                          }}
+                        >
+                          <ClockCircle weight="BoldDuotone" size={12} color="currentColor" />
+                          Chèn {explicitUnboxed.length} việc có giờ
+                        </button>
+                      )}
+                    </div>
+                    {unscheduledFiltered.map((t) => (
+                      <TaskCard
+                        key={t.id}
+                        task={t}
+                        isDragging={dragState?.active === true && dragState.task.id === t.id}
+                        onPointerDragStart={startPointerDrag}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {scheduledOrDoneFiltered.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    {unscheduledFiltered.length > 0 && (
+                      <div
+                        className="px-1 pt-1 text-[11.5px] font-bold"
+                        style={{ color: "var(--pf-muted)" }}
+                      >
+                        Đã có giờ trên Trục giờ / Hoàn thành ({scheduledOrDoneFiltered.length})
+                      </div>
+                    )}
+                    {scheduledOrDoneFiltered.map((t) => (
+                      <TaskCard
+                        key={t.id}
+                        task={t}
+                        isDragging={dragState?.active === true && dragState.task.id === t.id}
+                        onPointerDragStart={startPointerDrag}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })() : (
             <div className="pf-card py-10 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
               Chưa có công việc nào khớp bộ lọc cho ngày này.
             </div>
@@ -591,13 +707,18 @@ export function DailyView() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => void handleSmartAutoSchedule()}
-                title="Tự xếp các việc chưa có giờ vào khoảng trống theo MIT → P1 → P4 (chừa nghỉ 15p)"
+                onClick={() => void handlePlaceExplicitTasks()}
+                title="Chỉ chèn các việc có ghi rõ giờ trong tiêu đề vào đúng mốc giờ (việc chưa có giờ giữ lại để kéo thả xếp tay)"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold"
                 style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
               >
                 <MagicStick3 weight="BoldDuotone" size={12} color="currentColor" />
-                Tự xếp
+                Xếp việc có giờ
+                {explicitUnboxed.length > 0 && (
+                  <span className="pf-mono rounded px-1 text-[10px]" style={{ backgroundColor: "var(--pf-card)" }}>
+                    {explicitUnboxed.length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -720,6 +841,22 @@ export function DailyView() {
             Nắm kéo thả tự do để xếp hoặc <b>đổi chỗ</b> • Việc đã xong tự khóa màu xanh
           </p>
 
+          {overlapCount > 0 && (
+            <div
+              className="mb-2 flex items-start gap-1.5 rounded-lg px-2.5 py-2 text-[11px] font-semibold"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--pf-danger) 12%, var(--pf-card))",
+                border: "1px solid color-mix(in srgb, var(--pf-danger) 42%, var(--pf-border))",
+                color: "var(--pf-danger)",
+              }}
+            >
+              <DangerTriangle weight="BoldDuotone" size={14} color="currentColor" className="mt-0.5 flex-none" />
+              <span>
+                Có <b>{overlapCount}</b> việc đang bị trùng giờ — bấm <b>Dời →</b> hoặc kéo thả sang giờ trống.
+              </span>
+            </div>
+          )}
+
           <div
             ref={timeboxListRef}
             className="flex max-h-[560px] min-w-0 flex-col overflow-y-auto pr-0.5"
@@ -781,6 +918,8 @@ export function DailyView() {
                         const overlap = overlaps[hit.id];
                         const isEditingTime = editTimeTaskId === hit.id;
                         const isDone = hit.status === "done";
+                        const titleStartMin = !isDone ? inferTimeboxStartFromText(hit.title) : null;
+                        const isOffTitleTime = titleStartMin !== null && titleStartMin !== slot.mins;
                         const isSelfDragging =
                           dragState?.active === true && dragState.task.id === hit.id;
                         return (
@@ -924,6 +1063,41 @@ export function DailyView() {
                                 </button>
                               )}
 
+                              {!isDone && isOffTitleTime && titleStartMin !== null && (
+                                <button
+                                  type="button"
+                                  data-no-drag
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const conflict = findTimeboxConflict(
+                                      dayTasks,
+                                      selectedDate,
+                                      titleStartMin,
+                                      dur,
+                                      hit.id,
+                                    );
+                                    const targetLbl = formatMinsToHHMM(titleStartMin);
+                                    if (conflict) {
+                                      pushToast(
+                                        `Không thể đặt ${targetLbl} vì trùng khung giờ với "${conflict.title}"`,
+                                      );
+                                      return;
+                                    }
+                                    void manualUpdateTask(
+                                      { id: hit.id, timebox_start_min: titleStartMin },
+                                      `Đã đưa "${hit.title}" về đúng ${targetLbl}`,
+                                    );
+                                  }}
+                                  className="pf-mono cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-bold underline hover:bg-black/5"
+                                  style={{
+                                    backgroundColor: "var(--pf-accent-soft)",
+                                    color: "var(--pf-accent)",
+                                  }}
+                                >
+                                  Về {formatMinsToHHMM(titleStartMin)}
+                                </button>
+                              )}
+
                               {!isDone && overlap && (
                                 <span
                                   className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold"
@@ -1006,7 +1180,20 @@ export function DailyView() {
                                 key={ut.id}
                                 type="button"
                                 onClick={() => {
+                                  const conflict = findTimeboxConflict(
+                                    dayTasks,
+                                    selectedDate,
+                                    slot.mins,
+                                    Math.max(15, ut.estimate_minutes ?? 30),
+                                    ut.id,
+                                  );
                                   setPickSlotMins(null);
+                                  if (conflict) {
+                                    pushToast(
+                                      `Không thể đặt ${slot.label} vì trùng khung giờ với "${conflict.title}"`,
+                                    );
+                                    return;
+                                  }
                                   void manualUpdateTask(
                                     { id: ut.id, timebox_start_min: slot.mins },
                                     `Đã xếp "${ut.title}" vào ${slot.label}`,
