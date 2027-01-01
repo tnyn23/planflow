@@ -63,11 +63,31 @@ export function WeeklyView() {
   const [addDraft, setAddDraft] = useState("");
   const [editingWaitId, setEditingWaitId] = useState<string | null>(null);
   const [waitDraft, setWaitDraft] = useState("");
+  const [weekPopOpen, setWeekPopOpen] = useState(false);
   const [dragState, setDragState] = useState<WeekDragState | null>(null);
 
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const weekPopRef = useRef<HTMLDivElement | null>(null);
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const justDraggedRef = useRef(false);
+
+  useEffect(() => {
+    if (!weekPopOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (weekPopRef.current && !weekPopRef.current.contains(e.target as Node)) {
+        setWeekPopOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWeekPopOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [weekPopOpen]);
 
   useEffect(() => {
     return () => {
@@ -117,6 +137,41 @@ export function WeeklyView() {
   );
   const isCurrentWeek = weekDateSet.has(todayIso);
   const weekRangeLabel = `${columns[0].shortDate} – ${columns[6].shortDate}`;
+
+  // Danh sach cac tuan trong thang dang xem de nhay nhanh bang popover (Tuan C)
+  const monthWeeks = useMemo(() => {
+    const [sy, sm] = selectedDate.split("-").map(Number);
+    const year = sy || 2027;
+    const monthIdx = (sm || 1) - 1;
+    const firstOfMonth = new Date(year, monthIdx, 1);
+    const lastOfMonth = new Date(year, monthIdx + 1, 0);
+    const firstMonOffset = (firstOfMonth.getDay() + 6) % 7;
+    const cursor = new Date(year, monthIdx, 1 - firstMonOffset);
+    const list: {
+      mondayIso: string;
+      code: string;
+      rangeLabel: string;
+      isSelected: boolean;
+      isCurrent: boolean;
+    }[] = [];
+    let idx = 1;
+    while (cursor <= lastOfMonth && idx <= 6) {
+      const startDt = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
+      const endDt = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 6);
+      const startIso = isoFromYmd(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+      const endIso = isoFromYmd(endDt.getFullYear(), endDt.getMonth(), endDt.getDate());
+      list.push({
+        mondayIso: startIso,
+        code: `T${idx}`,
+        rangeLabel: `${shortDdMm(startDt)} – ${shortDdMm(endDt)}`,
+        isSelected: selectedDate >= startIso && selectedDate <= endIso,
+        isCurrent: todayIso >= startIso && todayIso <= endIso,
+      });
+      cursor.setDate(cursor.getDate() + 7);
+      idx++;
+    }
+    return list;
+  }, [selectedDate, todayIso]);
 
   const weekOnlyTasks = useMemo(
     () => weekTasks.filter((t) => t.planned_date !== null && weekDateSet.has(t.planned_date)),
@@ -265,71 +320,151 @@ export function WeeklyView() {
 
   return (
     <div className="flex flex-col gap-3.5 pb-12">
-      {/* Thanh dau trang sieu gon: Dieu huong tuan + Tien do + An viec xong + Chuyen che do */}
-      <div className="pf-card flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <Calendar weight="BoldDuotone" size={18} color="#d98a3c" />
-          <div className="flex items-center gap-1">
+      {/* Tuan C: 2 dao noi gon gang + Popover chon nhanh tuan trong thang */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div
+          className="inline-flex flex-wrap items-center gap-0.5 rounded-2xl p-1 shadow-sm"
+          style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+        >
+          <button
+            type="button"
+            onClick={() => shiftWeek(-7)}
+            title="Tuần trước"
+            aria-label="Tuần trước"
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl text-sm font-bold hover:bg-black/5"
+            style={{ color: "var(--pf-text)" }}
+          >
+            ‹
+          </button>
+
+          <div ref={weekPopRef} className="relative">
             <button
               type="button"
-              onClick={() => shiftWeek(-7)}
-              title="Tuần trước"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-sm font-bold"
-              style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+              onClick={() => setWeekPopOpen((v) => !v)}
+              aria-expanded={weekPopOpen}
+              className="pf-mono inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors hover:bg-black/5"
+              style={{
+                backgroundColor: weekPopOpen ? "var(--pf-accent-soft)" : "transparent",
+                color: weekPopOpen ? "var(--pf-accent)" : "var(--pf-text)",
+              }}
             >
-              ‹
+              <Calendar weight="BoldDuotone" size={14} color="var(--pf-accent)" />
+              <span>Tuần {weekRangeLabel}</span>
+              <span className="text-[10px] opacity-70">▾</span>
             </button>
-            <span className="pf-mono px-1.5 text-xs font-bold">
-              Tuần {weekRangeLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftWeek(7)}
-              title="Tuần sau"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-sm font-bold"
-              style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-            >
-              ›
-            </button>
+
+            {weekPopOpen && (
+              <div
+                role="dialog"
+                aria-label="Chọn tuần trong tháng"
+                className="pf-popover-enter absolute left-0 top-[calc(100%+7px)] z-50 flex w-[252px] flex-col gap-1 rounded-2xl p-2 shadow-xl"
+                style={{
+                  backgroundColor: "var(--pf-card)",
+                  border: "1px solid var(--pf-border)",
+                }}
+              >
+                <div
+                  className="mb-0.5 flex items-center justify-between px-1.5 pb-1 text-[10.5px] font-bold uppercase tracking-wide"
+                  style={{ color: "var(--pf-muted)", borderBottom: "1px solid var(--pf-border)" }}
+                >
+                  <span>Các tuần trong tháng</span>
+                  {!isCurrentWeek && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWeekPopOpen(false);
+                        void setSelectedDate(todayIso);
+                      }}
+                      className="cursor-pointer normal-case tracking-normal"
+                      style={{ color: "var(--pf-accent)" }}
+                    >
+                      Về tuần này
+                    </button>
+                  )}
+                </div>
+                {monthWeeks.map((w) => (
+                  <button
+                    key={w.mondayIso}
+                    type="button"
+                    onClick={() => {
+                      setWeekPopOpen(false);
+                      void setSelectedDate(w.mondayIso);
+                    }}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors hover:bg-black/5"
+                    style={{
+                      backgroundColor: w.isSelected ? "var(--pf-accent-soft)" : "var(--pf-sidebar)",
+                      color: w.isSelected ? "var(--pf-accent)" : "var(--pf-text)",
+                    }}
+                  >
+                    <span className="pf-mono font-bold">
+                      {w.code} · {w.rangeLabel}
+                    </span>
+                    {w.isCurrent && (
+                      <span
+                        className="rounded-full px-1.5 py-0.5 text-[9.5px] font-bold leading-none"
+                        style={{
+                          backgroundColor: "var(--pf-card)",
+                          color: "var(--pf-accent)",
+                        }}
+                      >
+                        Tuần này
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => shiftWeek(7)}
+            title="Tuần sau"
+            aria-label="Tuần sau"
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl text-sm font-bold hover:bg-black/5"
+            style={{ color: "var(--pf-text)" }}
+          >
+            ›
+          </button>
+
           {!isCurrentWeek && (
             <button
               type="button"
               onClick={() => void setSelectedDate(todayIso)}
-              className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-bold"
+              className="ml-0.5 cursor-pointer rounded-xl px-2.5 py-1.5 text-[11px] font-bold"
               style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
             >
               Tuần này
             </button>
           )}
-          <div className="ml-1 hidden items-center gap-2 sm:flex">
-            <div
-              className="h-1.5 w-20 overflow-hidden rounded-full"
-              style={{ backgroundColor: "var(--pf-sidebar)" }}
-            >
-              <div
-                className="h-full rounded-full transition-all"
-                style={{ width: `${weekPct}%`, backgroundColor: "var(--pf-success)" }}
-              />
-            </div>
-            <span className="pf-mono text-[11px] font-semibold" style={{ color: "var(--pf-muted)" }}>
-              {weekDoneCount}/{weekTotalCount} xong
-            </span>
-          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-2xl p-1 shadow-sm"
+          style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+        >
+          <span
+            className="pf-mono inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-bold"
+            style={{ color: "var(--pf-success)" }}
+            title={`${weekDoneCount}/${weekTotalCount} việc đã hoàn thành trong tuần`}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: "var(--pf-success)" }}
+            />
+            {weekPct}% · {weekDoneCount}/{weekTotalCount}
+          </span>
+
           <button
             type="button"
             onClick={() => setHideDone((v) => !v)}
-            className="cursor-pointer rounded-lg px-2.5 py-1 text-[11.5px] font-bold"
+            className="cursor-pointer rounded-xl px-2.5 py-1.5 text-[11.2px] font-bold transition-colors hover:bg-black/5"
             style={{
-              backgroundColor: hideDone ? "var(--pf-sidebar)" : "var(--pf-accent-soft)",
-              color: hideDone ? "var(--pf-text)" : "var(--pf-accent)",
-              border: "1px solid var(--pf-border)",
+              backgroundColor: hideDone ? "transparent" : "var(--pf-accent-soft)",
+              color: hideDone ? "var(--pf-muted)" : "var(--pf-accent)",
             }}
           >
-            {hideDone ? "Đang ẩn việc xong" : "Đang hiện cả việc xong"}
+            {hideDone ? "Ẩn xong" : "Hiện xong"}
           </button>
 
           <div
@@ -339,7 +474,7 @@ export function WeeklyView() {
             <button
               type="button"
               onClick={() => setWeeklyWaitingOnly(false)}
-              className="cursor-pointer rounded-lg px-2.5 py-1 text-[11.5px] font-bold"
+              className="cursor-pointer rounded-lg px-2.5 py-1 text-[11.2px] font-bold transition-colors"
               style={{
                 backgroundColor: !weeklyWaitingOnly ? "var(--pf-card)" : "transparent",
                 color: !weeklyWaitingOnly ? "var(--pf-accent)" : "var(--pf-muted)",
@@ -350,7 +485,7 @@ export function WeeklyView() {
             <button
               type="button"
               onClick={() => setWeeklyWaitingOnly(true)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-bold"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11.2px] font-bold transition-colors"
               style={{
                 backgroundColor: weeklyWaitingOnly ? "var(--pf-card)" : "transparent",
                 color: weeklyWaitingOnly ? "var(--pf-accent)" : "var(--pf-muted)",
@@ -365,10 +500,6 @@ export function WeeklyView() {
 
       {!weeklyWaitingOnly ? (
         <>
-          <div className="text-[11px]" style={{ color: "var(--pf-muted)" }}>
-            Nắm kéo việc sang ngày khác để san tải • Bấm vào tên ngày để mở chi tiết ngày đó
-          </div>
-
           <div ref={boardRef} className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {columns.map((col) => {
               const allInCol = col.isUnscheduled

@@ -1,5 +1,5 @@
 // Man hinh Lich Full 100% ngang + Ngan truot Slide-over Drawer (Kieu 2) + Dong thoi gian & Am lich
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Calendar,
@@ -10,12 +10,10 @@ import {
 } from "../../components/icons/SolarIcons";
 import {
   approxLunarLabel,
-  downloadTextFile,
   isoFromYmd,
   TASK_CATEGORIES,
 } from "../../lib/helpers";
 import { tr } from "../../lib/i18n";
-import { buildIcsCalendar, parseIcsEvents } from "../../lib/ics";
 import { formatDurationLabel, formatMinsToHHMM } from "../../lib/timebox";
 import { formatLocalIsoDate, usePlanFlowStore } from "../../store/usePlanFlowStore";
 
@@ -74,16 +72,15 @@ export function CalendarView() {
     setSelectedDate,
     manualUpdateTask,
     mutateExtras,
-    pushToast,
   } = usePlanFlowStore();
-
-  const icsInputRef = useRef<HTMLInputElement | null>(null);
 
   const initParts = parseIsoParts(selectedDate);
   const now = new Date();
   const [calYear, setCalYear] = useState(initParts ? initParts[0] : now.getFullYear());
   const [calMonth, setCalMonth] = useState(initParts ? initParts[1] - 1 : now.getMonth());
   const [mode, setMode] = useState<"month" | "timeline">("month");
+  const [sideOpen, setSideOpen] = useState(true);
+  const [catFilter, setCatFilter] = useState<string>("all");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [editingTaskDateId, setEditingTaskDateId] = useState<string | null>(null);
@@ -165,52 +162,6 @@ export function CalendarView() {
     selectDate(targetDate, true);
   };
 
-  const exportIcs = () => {
-    const content = buildIcsCalendar([], extras.calMarkers);
-    downloadTextFile("planflow-calendar.ics", content, "text/calendar");
-    pushToast("Đã xuất file lịch planflow-calendar.ics");
-  };
-
-  const handleImportIcs = (files: FileList | null) => {
-    const f = files?.[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const raw = typeof reader.result === "string" ? reader.result : "";
-      const events = parseIcsEvents(raw);
-      if (events.length === 0) {
-        pushToast("Không tìm thấy sự kiện VEVENT hợp lệ trong tệp .ics");
-        return;
-      }
-      const existingKeys = new Set(extras.calMarkers.map((m) => `${m.date}|${m.title.toLowerCase()}`));
-      const fresh = events
-        .filter((ev) => !existingKeys.has(`${ev.date}|${ev.title.toLowerCase()}`))
-        .map((ev, idx) => ({
-          id: `mk-ics-${Date.now()}-${idx}`,
-          date: ev.date,
-          time: ev.time,
-          title: ev.title,
-          category: "Lịch hẹn",
-          color: "#4f93d2",
-          note: ev.note,
-        }));
-      if (fresh.length === 0) {
-        pushToast("Tất cả sự kiện trong tệp .ics đã có trên lịch");
-        return;
-      }
-      mutateExtras(
-        (prev) => ({
-          ...prev,
-          calMarkers: [...fresh, ...prev.calMarkers],
-        }),
-        `Đã nhập ${fresh.length} sự kiện từ "${f.name}"`,
-        true,
-      );
-      selectDate(fresh[0].date, true);
-    };
-    reader.readAsText(f, "utf-8");
-  };
-
   const firstDowMon = (new Date(calYear, calMonth, 1).getDay() + 6) % 7;
   const cells = Array.from({ length: 42 }, (_, idx) => {
     const dt = new Date(calYear, calMonth, idx - firstDowMon + 1);
@@ -239,305 +190,495 @@ export function CalendarView() {
 
   const doneCount = dayTasks.filter((t) => t.status === "done").length;
   const sortedMarkers = [...extras.calMarkers].sort((a, b) => a.date.localeCompare(b.date));
+  const showMarkersInGrid = catFilter === "all" || catFilter === "markers";
+  const showTaskInGrid = (category: string) =>
+    catFilter === "all" || (catFilter !== "markers" && category === catFilter);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="pf-card flex flex-wrap items-center justify-between gap-2 p-3.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Calendar weight="BoldDuotone" size={18} color="#d98a3c" />
-          <button
-            type="button"
-            onClick={() => shiftMonth(-1)}
-            className="cursor-pointer rounded-lg px-2.5 py-1 text-sm font-bold"
-            style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-            aria-label="Tháng trước"
-          >
-            ‹
-          </button>
-          <select
-            value={calMonth}
-            onChange={(e) => setCalMonth(Number(e.target.value))}
-            className="rounded-lg px-2 py-1 text-xs font-bold"
-            style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-            aria-label="Chọn tháng"
-          >
-            {Array.from({ length: 12 }, (_, i) => (
-              <option key={i} value={i}>
-                Tháng {i + 1}
-              </option>
-            ))}
-          </select>
-          <select
-            value={calYear}
-            onChange={(e) => setCalYear(Number(e.target.value))}
-            className="pf-mono rounded-lg px-2 py-1 text-xs font-bold"
-            style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-            aria-label="Chọn năm"
-          >
-            {[2025, 2026, 2027, 2028].map((yr) => (
-              <option key={yr} value={yr}>
-                {yr}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => shiftMonth(1)}
-            className="cursor-pointer rounded-lg px-2.5 py-1 text-sm font-bold"
-            style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-            aria-label="Tháng sau"
-          >
-            ›
-          </button>
-          <button
-            type="button"
-            onClick={() => selectDate(todayIso, true)}
-            className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-semibold"
-            style={{ backgroundColor: "var(--pf-sidebar)" }}
-          >
-            Hôm nay
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {mode === "month" && (
+    <>
+      <div className={`pf-cal-shell ${sideOpen ? "is-side-open" : ""}`}>
+        {/* Cot trai Cach 5: + Them su kien, Mini-Calendar & Bo loc mau */}
+        <div className="pf-cal-side-rail" aria-hidden={!sideOpen}>
+          <aside className="pf-card pf-cal-side-inner flex flex-col gap-3.5 p-3.5">
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: "var(--pf-accent-soft)",
-                color: "var(--pf-accent)",
-                border: "1px solid color-mix(in srgb, var(--pf-accent) 32%, transparent)",
+              onClick={() => {
+                setMode("month");
+                setMkDate(selectedDate);
+                setAddOpen(true);
+                setDrawerOpen(true);
               }}
+              className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-opacity hover:opacity-90"
+              style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
             >
-              <Calendar weight="BoldDuotone" size={14} color="currentColor" />
-              <span>Xem chi tiết {formatDateShort(selectedDate)}</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Thêm sự kiện
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => switchMode("month")}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold"
-            style={
-              mode === "month"
-                ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                : { backgroundColor: "var(--pf-sidebar)" }
-            }
-          >
-            {tr(settings.language, "calendar.monthView")}
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode("timeline")}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold"
-            style={
-              mode === "timeline"
-                ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                : { backgroundColor: "var(--pf-sidebar)" }
-            }
-          >
-            {tr(settings.language, "calendar.timelineView")}
-          </button>
-          <input
-            ref={icsInputRef}
-            type="file"
-            accept=".ics,text/calendar"
-            className="hidden"
-            onChange={(e) => {
-              handleImportIcs(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => icsInputRef.current?.click()}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold"
-            style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-          >
-            {tr(settings.language, "calendar.importIcs")}
-          </button>
-          <button
-            type="button"
-            onClick={exportIcs}
-            className="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-bold"
-            style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
-          >
-            {tr(settings.language, "calendar.exportIcs")}
-          </button>
-        </div>
-      </div>
 
-      {mode === "month" ? (
-        <>
-          <div className="pf-card w-full min-w-0 overflow-hidden p-3.5 sm:p-4">
-            <div
-              className="pf-cal-grid mb-2 text-center text-[11px] font-bold tracking-wide"
-              style={{ color: "var(--pf-muted)" }}
-            >
-              {["T2", "T3", "T4", "T5", "T6", "T7", "CN"].map((w) => (
-                <div key={w}>{w}</div>
-              ))}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold">
+                  Tháng {calMonth + 1}/{calYear}
+                </span>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => shiftMonth(-1)}
+                    aria-label="Tháng trước"
+                    className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-xs font-bold hover:bg-black/5"
+                    style={{ color: "var(--pf-muted)" }}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => shiftMonth(1)}
+                    aria-label="Tháng sau"
+                    className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-xs font-bold hover:bg-black/5"
+                    style={{ color: "var(--pf-muted)" }}
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-7 gap-0.5 text-center text-[9.5px] font-bold" style={{ color: "var(--pf-muted)" }}>
+                {["T2", "T3", "T4", "T5", "T6", "T7", "CN"].map((w) => (
+                  <span key={w}>{w}</span>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-0.5 text-center text-[10.5px]">
+                {cells.map((c) => {
+                  const hasAny =
+                    extras.calMarkers.some((m) => m.date === c.iso) ||
+                    weekTasks.some((t) => t.planned_date === c.iso);
+                  const isSel = c.iso === selectedDate;
+                  return (
+                    <button
+                      key={`mini-${c.iso}`}
+                      type="button"
+                      onClick={() => selectDate(c.iso, true)}
+                      className="pf-mono relative grid h-6 cursor-pointer place-items-center rounded-md transition-colors hover:bg-black/5"
+                      style={{
+                        backgroundColor: c.isToday
+                          ? "var(--pf-accent)"
+                          : isSel
+                            ? "var(--pf-accent-soft)"
+                            : "transparent",
+                        color: c.isToday
+                          ? "var(--pf-accent-fg)"
+                          : isSel
+                            ? "var(--pf-accent)"
+                            : c.other
+                              ? "var(--pf-muted)"
+                              : "var(--pf-text)",
+                        opacity: c.other ? 0.45 : 1,
+                        fontWeight: c.isToday || isSel || hasAny ? 700 : 500,
+                      }}
+                    >
+                      {c.d}
+                      {hasAny && !c.isToday && (
+                        <span
+                          className="absolute bottom-[1px] h-1 w-1 rounded-full"
+                          style={{ backgroundColor: "var(--pf-accent)" }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="pf-cal-grid">
-              {cells.map((c) => {
-                const mkList = extras.calMarkers
-                  .filter((mk) => mk.date === c.iso)
-                  .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
-                const tList = weekTasks
-                  .filter((t) => t.planned_date === c.iso)
-                  .sort((a, b) => {
-                    const aDone = a.status === "done";
-                    const bDone = b.status === "done";
-                    if (aDone !== bDone) return aDone ? 1 : -1;
-                    return (a.timebox_start_min ?? 9999) - (b.timebox_start_min ?? 9999);
-                  });
 
-                const totalItems = mkList.length + tList.length;
-                const combined = [
-                  ...mkList.map((mk) => ({ kind: "marker" as const, data: mk })),
-                  ...tList.map((t) => ({ kind: "task" as const, data: t })),
-                ];
-                const visibleChips = combined.slice(0, 3);
-                const remainCount = totalItems - visibleChips.length;
-                const isSel = c.iso === selectedDate;
-                const isSpecialLunar = c.lunar.includes("ÂL");
-
+            <div className="flex flex-col gap-1 border-t pt-3" style={{ borderColor: "var(--pf-border)" }}>
+              <span className="mb-0.5 text-[10.5px] font-bold uppercase tracking-wide" style={{ color: "var(--pf-muted)" }}>
+                Bộ lọc hiển thị
+              </span>
+              {[
+                { id: "all", label: "Tất cả mục", color: "var(--pf-text)" },
+                { id: "markers", label: "Sự kiện đánh dấu", color: "var(--pf-accent)" },
+                ...TASK_CATEGORIES.map((c) => ({ id: c.id, label: c.label, color: c.color })),
+              ].map((flt) => {
+                const active = catFilter === flt.id;
                 return (
                   <button
-                    key={c.iso}
+                    key={flt.id}
                     type="button"
-                    onClick={() => selectDate(c.iso, true)}
-                    className="flex min-h-[104px] min-w-0 cursor-pointer flex-col gap-1.5 overflow-hidden rounded-xl p-2 text-left transition-all active:scale-[0.98] hover:shadow-[0_0_0_2px_color-mix(in_srgb,var(--pf-accent)_28%,transparent)] sm:min-h-[112px]"
+                    onClick={() => setCatFilter(flt.id)}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] font-semibold transition-colors hover:bg-black/5"
                     style={{
-                      border: `1.5px solid ${isSel ? "var(--pf-accent)" : "var(--pf-border)"}`,
-                      backgroundColor: isSel
-                        ? "color-mix(in srgb, var(--pf-accent-soft) 50%, var(--pf-card))"
-                        : "var(--pf-card)",
-                      opacity: c.other ? 0.45 : 1,
+                      backgroundColor: active ? "var(--pf-accent-soft)" : "transparent",
+                      color: active ? "var(--pf-accent)" : "var(--pf-text)",
                     }}
                   >
-                    <div className="flex w-full items-center justify-between gap-1">
+                    <span className="inline-flex items-center gap-2 truncate">
                       <span
-                        className="pf-mono inline-grid h-6 min-w-6 place-items-center rounded-full px-1 text-xs font-bold"
-                        style={
-                          c.isToday
-                            ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                            : undefined
-                        }
-                      >
-                        {c.d}
-                      </span>
-                      {totalItems > 0 && (
-                        <span
-                          className="pf-mono rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none"
-                          style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
-                        >
-                          {totalItems}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      {visibleChips.map((item) => {
-                        if (item.kind === "marker") {
-                          const mk = item.data;
-                          return (
-                            <div
-                              key={mk.id}
-                              className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight"
-                              style={{
-                                borderLeft: `2.5px solid ${mk.color}`,
-                                backgroundColor: `color-mix(in srgb, ${mk.color} 14%, transparent)`,
-                                color: mk.color,
-                              }}
-                              title={mk.title}
-                            >
-                              {mk.time && <span className="pf-mono flex-none opacity-90">{mk.time}</span>}
-                              <span className="truncate">{mk.title}</span>
-                            </div>
-                          );
-                        }
-                        const t = item.data;
-                        const isDone = t.status === "done";
-                        const dotColor = isDone ? "var(--pf-success)" : categoryMeta(t.category).color;
-                        return (
-                          <div
-                            key={t.id}
-                            className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10.5px] leading-tight"
-                            style={{
-                              backgroundColor: isDone
-                                ? "color-mix(in srgb, var(--pf-success) 14%, transparent)"
-                                : "var(--pf-bg)",
-                              color: isDone ? "var(--pf-success)" : "var(--pf-text)",
-                            }}
-                            title={t.title}
-                          >
-                            <span
-                              className="h-1.5 w-1.5 flex-none rounded-full"
-                              style={{ backgroundColor: dotColor }}
-                            />
-                            <span className={`truncate ${isDone ? "line-through" : ""}`}>{t.title}</span>
-                          </div>
-                        );
-                      })}
-                      {remainCount > 0 && (
-                        <div className="pl-1 text-[10px] font-semibold" style={{ color: "var(--pf-muted)" }}>
-                          +{remainCount} mục nữa
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-auto flex w-full items-center justify-end">
-                      <span
-                        className={`pf-mono text-[10px] ${isSpecialLunar ? "font-bold" : ""}`}
-                        style={{ color: isSpecialLunar ? "var(--pf-accent)" : "var(--pf-muted)" }}
-                      >
-                        {c.lunar}
-                      </span>
-                    </div>
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: flt.color }}
+                      />
+                      <span className="truncate">{flt.label}</span>
+                    </span>
+                    {active && <span className="text-[10px] font-extrabold">•</span>}
                   </button>
                 );
               })}
             </div>
-          </div>
+          </aside>
+        </div>
 
-          {/* Ngan truot Slide-over Drawer (z-70/75: tren Pomodoro 50 & AI Dock 52, duoi Toast 98) */}
-          <div
-            onClick={() => setDrawerOpen(false)}
-            aria-hidden="true"
-            className={`pf-cal-backdrop ${drawerOpen ? "is-open" : ""}`}
-          />
-          <aside
-            role="dialog"
-            aria-modal="false"
-            aria-label="Chi tiết ngày"
-            aria-hidden={!drawerOpen}
-            className={`pf-cal-drawer flex flex-col overflow-hidden rounded-2xl shadow-2xl ${
-              drawerOpen ? "is-open" : ""
-            }`}
-            style={{
-              backgroundColor: "var(--pf-card)",
-              border: "1.5px solid var(--pf-border)",
-            }}
-          >
-            {/* Header co dinh */}
+        {/* Khu lich chinh sach se ben phai */}
+        <div className="flex min-w-0 flex-col gap-3">
+          <div className="pf-card w-full min-w-0 overflow-hidden p-3.5 sm:p-4">
             <div
-              className="flex flex-none items-center justify-between gap-2 px-4 py-3.5"
+              className="mb-3 flex flex-wrap items-center justify-between gap-2 pb-2.5"
               style={{ borderBottom: "1px solid var(--pf-border)" }}
             >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className="grid h-8 w-8 flex-none place-items-center rounded-xl"
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSideOpen((v) => !v)}
+                  aria-expanded={sideOpen}
+                  aria-label="Đóng/mở thanh bên lịch"
+                  title={sideOpen ? "Ẩn lịch mini & bộ lọc" : "Hiện lịch mini & bộ lọc"}
+                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg transition-colors"
+                  style={
+                    sideOpen
+                      ? { backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }
+                      : { backgroundColor: "var(--pf-sidebar)", color: "var(--pf-text)" }
+                  }
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                    <path d="M9 4v16" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(-1)}
+                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-sm font-bold"
+                  style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+                  aria-label="Tháng trước"
+                >
+                  ‹
+                </button>
+                <h1 className="m-0 min-w-[126px] px-1 text-center text-[15px] font-bold">
+                  Tháng {calMonth + 1}, {calYear}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(1)}
+                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-sm font-bold"
+                  style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+                  aria-label="Tháng sau"
+                >
+                  ›
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectDate(todayIso, true)}
+                  className="ml-0.5 cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold"
                   style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
                 >
-                  <Calendar weight="BoldDuotone" size={17} color="currentColor" />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-bold">{formatDateVn(selectedDate)}</div>
-                  <div className="pf-mono text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                    Âm lịch: {lunarForIso(selectedDate)}
+                  Hôm nay
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {mode === "month" && (
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors hover:opacity-90"
+                    style={{
+                      backgroundColor: "var(--pf-sidebar)",
+                      border: "1px solid var(--pf-border)",
+                      color: "var(--pf-text)",
+                    }}
+                  >
+                    <Calendar weight="BoldDuotone" size={14} color="var(--pf-accent)" />
+                    <span>Chi tiết {formatDateShort(selectedDate)}</span>
+                  </button>
+                )}
+                <div
+                  className="inline-flex rounded-xl p-0.5"
+                  style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => switchMode("month")}
+                    className="cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition-colors"
+                    style={
+                      mode === "month"
+                        ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
+                        : { color: "var(--pf-muted)" }
+                    }
+                  >
+                    {tr(settings.language, "calendar.monthView")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode("timeline")}
+                    className="cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition-colors"
+                    style={
+                      mode === "timeline"
+                        ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
+                        : { color: "var(--pf-muted)" }
+                    }
+                  >
+                    {tr(settings.language, "calendar.timelineView")}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {mode === "month" ? (
+              <>
+                <div
+                  className="pf-cal-grid mb-2 text-center text-[11px] font-bold tracking-wide"
+                  style={{ color: "var(--pf-muted)" }}
+                >
+                  {["T2", "T3", "T4", "T5", "T6", "T7", "CN"].map((w) => (
+                    <div key={w}>{w}</div>
+                  ))}
+                </div>
+                <div className="pf-cal-grid">
+                  {cells.map((c) => {
+                    const mkList = showMarkersInGrid
+                      ? extras.calMarkers
+                          .filter((mk) => mk.date === c.iso)
+                          .sort((a, b) => (a.time || "").localeCompare(b.time || ""))
+                      : [];
+                    const tList = weekTasks
+                      .filter((t) => t.planned_date === c.iso && showTaskInGrid(t.category))
+                      .sort((a, b) => {
+                        const aDone = a.status === "done";
+                        const bDone = b.status === "done";
+                        if (aDone !== bDone) return aDone ? 1 : -1;
+                        return (a.timebox_start_min ?? 9999) - (b.timebox_start_min ?? 9999);
+                      });
+
+                    const totalItems = mkList.length + tList.length;
+                    const combined = [
+                      ...mkList.map((mk) => ({ kind: "marker" as const, data: mk })),
+                      ...tList.map((t) => ({ kind: "task" as const, data: t })),
+                    ];
+                    const visibleChips = combined.slice(0, 3);
+                    const remainCount = totalItems - visibleChips.length;
+                    const isSel = c.iso === selectedDate;
+                    const isSpecialLunar = c.lunar.includes("ÂL");
+
+                    return (
+                      <button
+                        key={c.iso}
+                        type="button"
+                        onClick={() => selectDate(c.iso, true)}
+                        className="flex min-h-[104px] min-w-0 cursor-pointer flex-col gap-1.5 overflow-hidden rounded-xl p-2 text-left transition-all active:scale-[0.98] hover:shadow-[0_0_0_2px_color-mix(in_srgb,var(--pf-accent)_28%,transparent)] sm:min-h-[112px]"
+                        style={{
+                          border: `1.5px solid ${isSel ? "var(--pf-accent)" : "var(--pf-border)"}`,
+                          backgroundColor: isSel
+                            ? "color-mix(in srgb, var(--pf-accent-soft) 50%, var(--pf-card))"
+                            : "var(--pf-card)",
+                          opacity: c.other ? 0.45 : 1,
+                        }}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span
+                            className="pf-mono inline-grid h-6 min-w-6 place-items-center rounded-full px-1 text-xs font-bold"
+                            style={
+                              c.isToday
+                                ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
+                                : undefined
+                            }
+                          >
+                            {c.d}
+                          </span>
+                          {totalItems > 0 && (
+                            <span
+                              className="pf-mono rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none"
+                              style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
+                            >
+                              {totalItems}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          {visibleChips.map((item) => {
+                            if (item.kind === "marker") {
+                              const mk = item.data;
+                              return (
+                                <div
+                                  key={mk.id}
+                                  className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold leading-tight"
+                                  style={{
+                                    borderLeft: `2.5px solid ${mk.color}`,
+                                    backgroundColor: `color-mix(in srgb, ${mk.color} 14%, transparent)`,
+                                    color: mk.color,
+                                  }}
+                                  title={mk.title}
+                                >
+                                  {mk.time && <span className="pf-mono flex-none opacity-90">{mk.time}</span>}
+                                  <span className="truncate">{mk.title}</span>
+                                </div>
+                              );
+                            }
+                            const t = item.data;
+                            const isDone = t.status === "done";
+                            const dotColor = isDone ? "var(--pf-success)" : categoryMeta(t.category).color;
+                            return (
+                              <div
+                                key={t.id}
+                                className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[10.5px] leading-tight"
+                                style={{
+                                  borderLeft: `2.5px solid ${dotColor}`,
+                                  backgroundColor: isDone
+                                    ? "color-mix(in srgb, var(--pf-success) 14%, transparent)"
+                                    : "var(--pf-bg)",
+                                  color: isDone ? "var(--pf-success)" : "var(--pf-text)",
+                                }}
+                                title={t.title}
+                              >
+                                <span className={`truncate ${isDone ? "line-through" : ""}`}>{t.title}</span>
+                              </div>
+                            );
+                          })}
+                          {remainCount > 0 && (
+                            <div className="pl-1 text-[10px] font-semibold" style={{ color: "var(--pf-muted)" }}>
+                              +{remainCount} mục nữa
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-auto flex w-full items-center justify-end">
+                          <span
+                            className={`pf-mono text-[10px] ${isSpecialLunar ? "font-bold" : ""}`}
+                            style={{ color: isSpecialLunar ? "var(--pf-accent)" : "var(--pf-muted)" }}
+                          >
+                            {c.lunar}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col gap-3 pt-1">
+                <div className="flex items-center justify-between text-sm font-bold">
+                  <span>Dòng thời gian Lịch hẹn &amp; Sự kiện sắp tới</span>
+                  <span className="pf-mono text-xs" style={{ color: "var(--pf-muted)" }}>
+                    Cửa sổ 21 ngày (từ -3 đến +18 ngày)
+                  </span>
+                </div>
+                {sortedMarkers.length === 0 ? (
+                  <div className="py-6 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
+                    Chưa có sự kiện nào — bấm <b>+ Thêm sự kiện</b> ở cột trái để ghim mốc mới.
                   </div>
+                ) : (
+                  sortedMarkers.map((mk) => {
+                    const [ty, tm, td] = todayIso.split("-").map(Number);
+                    const [my, mm, md] = mk.date.split("-").map(Number);
+                    const diffDays = Math.round(
+                      (Date.UTC(my, (mm || 1) - 1, md || 1) - Date.UTC(ty, (tm || 1) - 1, td || 1)) /
+                        86_400_000,
+                    );
+                    const clampedStart = 3;
+                    const endPos = Math.max(1, Math.min(21, clampedStart + diffDays));
+                    const leftPct = (Math.min(clampedStart, endPos) / 21) * 100;
+                    const widthPct = Math.max(18, (Math.abs(endPos - clampedStart) / 21) * 100);
+                    const statusLabel =
+                      diffDays < 0
+                        ? `Quá hạn ${Math.abs(diffDays)} ngày`
+                        : diffDays === 0
+                          ? "Hôm nay"
+                          : `Còn ${diffDays} ngày`;
+                    return (
+                      <button
+                        key={mk.id}
+                        type="button"
+                        onClick={() => {
+                          selectDate(mk.date, true);
+                          switchMode("month");
+                        }}
+                        className="grid cursor-pointer grid-cols-1 items-center gap-2 rounded-lg p-1 text-left transition-colors hover:bg-black/5 sm:grid-cols-12"
+                      >
+                        <div className="flex items-center gap-2 text-xs font-bold sm:col-span-4">
+                          <span
+                            className="h-2.5 w-2.5 flex-none rounded-full"
+                            style={{ backgroundColor: mk.color }}
+                          />
+                          <span className="truncate">{mk.title}</span>
+                        </div>
+                        <div
+                          className="relative h-8 overflow-hidden rounded-lg sm:col-span-8"
+                          style={{ backgroundColor: "var(--pf-sidebar)" }}
+                        >
+                          <div
+                            aria-hidden="true"
+                            className="absolute top-0 bottom-0 w-[2px]"
+                            style={{ left: `${(clampedStart / 21) * 100}%`, backgroundColor: "var(--pf-accent)" }}
+                            title="Hôm nay"
+                          />
+                          <div
+                            className="pf-mono absolute top-1 bottom-1 flex items-center gap-1.5 overflow-hidden rounded-md px-2.5 text-[11px] font-bold text-white"
+                            style={{
+                              left: `${Math.min(leftPct, 100 - widthPct)}%`,
+                              width: `${widthPct}%`,
+                              backgroundColor: mk.color,
+                            }}
+                          >
+                            <span className="truncate">
+                              {mk.date}
+                              {mk.time ? ` ${mk.time}` : ""} • {statusLabel} • {mk.category}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Ngan truot Slide-over Drawer (z-70/75: tren Pomodoro 50 & AI Dock 52, duoi Toast 98) */}
+      <div
+        onClick={() => setDrawerOpen(false)}
+        aria-hidden="true"
+        className={`pf-cal-backdrop ${drawerOpen ? "is-open" : ""}`}
+      />
+      <aside
+        role="dialog"
+        aria-modal="false"
+        aria-label="Chi tiết ngày"
+        aria-hidden={!drawerOpen}
+        className={`pf-cal-drawer flex flex-col overflow-hidden rounded-2xl shadow-2xl ${
+          drawerOpen ? "is-open" : ""
+        }`}
+        style={{
+          backgroundColor: "var(--pf-card)",
+          border: "1.5px solid var(--pf-border)",
+        }}
+      >
+        {/* Header co dinh */}
+        <div
+          className="flex flex-none items-center justify-between gap-2 px-4 py-3.5"
+          style={{ borderBottom: "1px solid var(--pf-border)" }}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className="grid h-8 w-8 flex-none place-items-center rounded-xl"
+              style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
+            >
+              <Calendar weight="BoldDuotone" size={17} color="currentColor" />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold">{formatDateVn(selectedDate)}</div>
+              <div className="pf-mono text-[11px]" style={{ color: "var(--pf-muted)" }}>
+                Âm lịch: {lunarForIso(selectedDate)}
+              </div>
                 </div>
               </div>
               <div className="flex flex-none items-center gap-1.5">
@@ -927,87 +1068,9 @@ export function CalendarView() {
                   Ngày này đang trống. Bấm <b>+ Thêm đánh dấu</b> phía trên để ghim lịch hẹn hoặc sự kiện.
                 </div>
               )}
-              </div>
-            </div>
-          </aside>
-        </>
-      ) : (
-        <div className="pf-card flex flex-col gap-3 p-4">
-          <div className="flex items-center justify-between text-sm font-bold">
-            <span>Dòng thời gian Lịch hẹn &amp; Sự kiện sắp tới</span>
-            <span className="pf-mono text-xs" style={{ color: "var(--pf-muted)" }}>
-              Cửa sổ 21 ngày (từ -3 đến +18 ngày)
-            </span>
           </div>
-          {sortedMarkers.length === 0 ? (
-            <div className="py-6 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
-              Chưa có sự kiện nào — chuyển sang Lịch Tháng và bấm <b>+ Thêm đánh dấu</b>.
-            </div>
-          ) : (
-            sortedMarkers.map((mk) => {
-              const [ty, tm, td] = todayIso.split("-").map(Number);
-              const [my, mm, md] = mk.date.split("-").map(Number);
-              const diffDays = Math.round(
-                (Date.UTC(my, (mm || 1) - 1, md || 1) - Date.UTC(ty, (tm || 1) - 1, td || 1)) /
-                  86_400_000,
-              );
-              const clampedStart = 3;
-              const endPos = Math.max(1, Math.min(21, clampedStart + diffDays));
-              const leftPct = (Math.min(clampedStart, endPos) / 21) * 100;
-              const widthPct = Math.max(18, (Math.abs(endPos - clampedStart) / 21) * 100);
-              const statusLabel =
-                diffDays < 0
-                  ? `Quá hạn ${Math.abs(diffDays)} ngày`
-                  : diffDays === 0
-                    ? "Hôm nay"
-                    : `Còn ${diffDays} ngày`;
-              return (
-                <button
-                  key={mk.id}
-                  type="button"
-                  onClick={() => {
-                    selectDate(mk.date, true);
-                    switchMode("month");
-                  }}
-                  className="grid cursor-pointer grid-cols-1 items-center gap-2 rounded-lg p-1 text-left transition-colors hover:bg-black/5 sm:grid-cols-12"
-                >
-                  <div className="flex items-center gap-2 text-xs font-bold sm:col-span-4">
-                    <span
-                      className="h-2.5 w-2.5 flex-none rounded-full"
-                      style={{ backgroundColor: mk.color }}
-                    />
-                    <span className="truncate">{mk.title}</span>
-                  </div>
-                  <div
-                    className="relative h-8 overflow-hidden rounded-lg sm:col-span-8"
-                    style={{ backgroundColor: "var(--pf-sidebar)" }}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="absolute top-0 bottom-0 w-[2px]"
-                      style={{ left: `${(clampedStart / 21) * 100}%`, backgroundColor: "var(--pf-accent)" }}
-                      title="Hôm nay"
-                    />
-                    <div
-                      className="pf-mono absolute top-1 bottom-1 flex items-center gap-1.5 overflow-hidden rounded-md px-2.5 text-[11px] font-bold text-white"
-                      style={{
-                        left: `${Math.min(leftPct, 100 - widthPct)}%`,
-                        width: `${widthPct}%`,
-                        backgroundColor: mk.color,
-                      }}
-                    >
-                      <span className="truncate">
-                        {mk.date}
-                        {mk.time ? ` ${mk.time}` : ""} • {statusLabel} • {mk.category}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })
-          )}
         </div>
-      )}
-    </div>
+      </aside>
+    </>
   );
 }

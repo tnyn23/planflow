@@ -12,7 +12,6 @@ import {
 import { AiSpinner } from "../../components/ui/AiLoadingBar";
 import {
   LOCK_LABELS,
-  PRESET_TAGS,
   PRIORITY_META,
   QUADRANT_META,
   TASK_CATEGORIES,
@@ -32,7 +31,7 @@ interface TaskCardProps {
   onPointerDragStart?: (task: WorkItemDto, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-type OpenMenuKind = "category" | "priority" | "tags" | "locks" | "duration" | "more" | null;
+type OpenMenuKind = "category" | "priority" | "locks" | "duration" | "more" | null;
 
 const SIGNAL_HEIGHTS = [4, 7, 10, 12];
 
@@ -72,7 +71,6 @@ export function TaskCard({
   } = usePlanFlowStore();
 
   const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
-  const [newTag, setNewTag] = useState("");
   const [customMins, setCustomMins] = useState(String(task.estimate_minutes ?? 30));
   const cardRef = useRef<HTMLDivElement | null>(null);
 
@@ -108,15 +106,13 @@ export function TaskCard({
 
   // Chi hien khoa cho cac truong AI co the de xuat (an khoa status de tranh roi mat)
   const visibleLocks = task.locked_fields.filter((f) => f !== "status");
-  const primaryTag = task.tags[0] ?? null;
-  const extraTagCount = Math.max(0, task.tags.length - 1);
 
   const cycleStatus = () => {
     const next =
       task.status === "todo" ? "in_progress" : task.status === "in_progress" ? "done" : "todo";
     void manualUpdateTask(
       { id: task.id, status: next },
-      next === "done" ? `Hoàn thành "${task.title}" (+25 XP)` : undefined,
+      next === "done" ? `Hoàn thành "${task.title}"` : undefined,
     );
   };
 
@@ -160,22 +156,6 @@ export function TaskCard({
       },
       `Đã chuyển sang "${QUADRANT_META[q]?.label ?? q}"`,
     );
-  };
-
-  const toggleTag = (tag: string) => {
-    const next = task.tags.includes(tag)
-      ? task.tags.filter((x) => x !== tag)
-      : [...task.tags, tag];
-    void manualUpdateTask({ id: task.id, tags: next });
-  };
-
-  const addCustomTag = (raw: string) => {
-    const clean = raw.trim().replace(/^#+/, "").toLowerCase().replace(/\s+/g, "-");
-    if (!clean) return;
-    if (!task.tags.includes(clean)) {
-      void manualUpdateTask({ id: task.id, tags: [...task.tags, clean] }, `Đã thêm thẻ #${clean}`);
-    }
-    setNewTag("");
   };
 
   const canDrag = !compact && !isDone && Boolean(onPointerDragStart);
@@ -385,41 +365,6 @@ export function TaskCard({
               >
                 Chờ {task.waiting_for_person}
               </span>
-            )}
-
-            {/* Hien toi da 1 #the + (+N) de khong roi mat; bam mo popover chon nhieu the */}
-            {primaryTag && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpenMenu(openMenu === "tags" ? null : "tags");
-                  }}
-                  className="pf-mono inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors hover:bg-black/5"
-                  style={{ color: "var(--pf-muted)" }}
-                  title={task.tags.map((t) => `#${t}`).join(" ")}
-                >
-                  #{primaryTag}
-                  {extraTagCount > 0 && (
-                    <span
-                      className="rounded px-1 text-[10px] font-bold"
-                      style={{ backgroundColor: "var(--pf-sidebar)" }}
-                    >
-                      +{extraTagCount}
-                    </span>
-                  )}
-                </button>
-                {openMenu === "tags" && (
-                  <TagPopover
-                    tags={task.tags}
-                    newTag={newTag}
-                    setNewTag={setNewTag}
-                    onToggle={toggleTag}
-                    onAdd={addCustomTag}
-                  />
-                )}
-              </div>
             )}
 
             {/* Gom toan bo khoa BR-002 thanh 1 bieu tuong khoa gon (khong bay 3-4 pill hong) */}
@@ -667,18 +612,6 @@ export function TaskCard({
               >
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setOpenMenu("tags");
-                  }}
-                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold hover:bg-black/5"
-                >
-                  <span className="pf-mono w-3.5 text-center font-bold">#</span>
-                  Quản lý #Thẻ ({task.tags.length})
-                </button>
-
-                <button
-                  type="button"
                   onClick={() => {
                     setOpenMenu(null);
                     void reclassifyTask(task.id);
@@ -718,100 +651,8 @@ export function TaskCard({
               </div>
             </div>
           )}
-
-          {/* Khi mo The tu menu (...) ma the chua co #The ben trai */}
-          {!primaryTag && openMenu === "tags" && (
-            <div className="absolute right-0 top-8 z-40">
-              <TagPopover
-                tags={task.tags}
-                newTag={newTag}
-                setNewTag={setNewTag}
-                onToggle={toggleTag}
-                onAdd={addCustomTag}
-                inline
-              />
-            </div>
-          )}
         </div>
       )}
-    </div>
-  );
-}
-
-function TagPopover({
-  tags,
-  newTag,
-  setNewTag,
-  onToggle,
-  onAdd,
-  inline = false,
-}: {
-  tags: string[];
-  newTag: string;
-  setNewTag: (v: string) => void;
-  onToggle: (t: string) => void;
-  onAdd: (t: string) => void;
-  inline?: boolean;
-}) {
-  return (
-    <div
-      className={`${inline ? "" : "absolute left-0 top-6 z-40"} flex w-[240px] flex-col gap-2 rounded-xl p-2 shadow-xl`}
-      style={{
-        backgroundColor: "var(--pf-card)",
-        border: "1.5px solid var(--pf-border)",
-      }}
-    >
-      <div className="text-[10px] font-bold" style={{ color: "var(--pf-muted)" }}>
-        Chọn hoặc thêm #Thẻ
-      </div>
-      <div className="flex flex-wrap gap-1">
-        {Array.from(new Set([...tags, ...PRESET_TAGS])).map((g) => {
-          const active = tags.includes(g);
-          return (
-            <button
-              key={g}
-              type="button"
-              onClick={() => onToggle(g)}
-              className="pf-mono cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-semibold"
-              style={{
-                border: `1px solid ${active ? "var(--pf-accent)" : "var(--pf-border)"}`,
-                backgroundColor: active ? "var(--pf-accent-soft)" : "var(--pf-bg)",
-                color: active ? "var(--pf-accent)" : "var(--pf-text)",
-              }}
-            >
-              #{g}
-            </button>
-          );
-        })}
-      </div>
-      <form
-        className="flex gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onAdd(newTag);
-        }}
-      >
-        <input
-          value={newTag}
-          onChange={(e) => setNewTag(e.target.value)}
-          placeholder="+ Thẻ mới (Enter)..."
-          className="min-w-0 flex-1 rounded-lg px-2 py-1 text-[11.5px] outline-none"
-          style={{
-            backgroundColor: "var(--pf-bg)",
-            border: "1px solid var(--pf-border)",
-          }}
-        />
-        <button
-          type="submit"
-          className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold"
-          style={{
-            backgroundColor: "var(--pf-accent)",
-            color: "var(--pf-accent-fg)",
-          }}
-        >
-          Thêm
-        </button>
-      </form>
     </div>
   );
 }

@@ -255,3 +255,20 @@ export function planExplicitTimebox(
   }
   return placements;
 }
+
+export type NowLinePlacement =
+  | { kind: "none" }
+  | { kind: "before_slot"; index: number }
+  | { kind: "after_last" };
+
+// Xac dinh vi tri dat vach do BAY GIO tren danh sach khung gio (ke ca truoc moc dau va sau moc cuoi)
+export function resolveNowLinePlacement(
+  slots: readonly TimeboxSlot[],
+  nowMins: number,
+  isToday: boolean,
+): NowLinePlacement {
+  if (!isToday || slots.length === 0) return { kind: "none" };
+  const idx = slots.findIndex((sl) => sl.mins >= nowMins);
+  if (idx === -1) return { kind: "after_last" };
+  return { kind: "before_slot", index: idx };
+}

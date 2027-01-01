@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
 
 import {
@@ -20,6 +18,8 @@ import {
 import {
   buildAiNoteSuggestion,
   buildCompactPages,
+  buildSevenDayRhythm,
+  computeFiveAreaBalance,
   describeCountdown,
   extractUrlsFromText,
   generateTranscriptFromAudioName,
@@ -27,7 +27,6 @@ import {
   markdownToSafeHtml,
 } from "./helpers.ts";
 import { I18N_EN, I18N_VI } from "./i18n.ts";
-import { buildIcsCalendar, parseIcsEvents } from "./ics.ts";
 import { formatLunarLabel, solarToLunar } from "./lunar.ts";
 import {
   buildTimeboxSlots,
@@ -37,6 +36,7 @@ import {
   parseHHMMToMins,
   planExplicitTimebox,
   planSmartTimebox,
+  resolveNowLinePlacement,
 } from "./timebox.ts";
 
 test("solarToLunar computes exact Vietnamese Tet dates (UTC+7)", () => {
@@ -56,28 +56,6 @@ test("solarToLunar computes exact Vietnamese Tet dates (UTC+7)", () => {
   assert.equal(dec31.day, 23);
   assert.equal(dec31.month, 11);
   assert.equal(formatLunarLabel(2027, 1, 6), "1/1 ÂL");
-});
-
-test("parseIcsEvents reads sample lich-hen-mau.ics and round-trips buildIcsCalendar", () => {
-  const samplePath = path.resolve("test-samples/docs/lich-hen-mau.ics");
-  const raw = fs.readFileSync(samplePath, "utf8");
-  const parsed = parseIcsEvents(raw);
-  assert.equal(parsed.length, 2);
-  assert.equal(parsed[0].date, "2027-01-01");
-  assert.equal(parsed[0].time, "09:00");
-  assert.match(parsed[0].title, /Do an tot nghiep/);
-  assert.equal(parsed[1].date, "2027-01-03");
-  assert.equal(parsed[1].time, "17:00");
-
-  const exported = buildIcsCalendar(
-    [{ id: "m-1", title: "Nộp đồ án, bản PDF; cuối cùng", target_date: "2027-01-10" }],
-    [{ id: "mk-1", date: "2027-01-05", time: "14:30", title: "Họp nhóm", note: "Mang laptop" }],
-  );
-  const reParsed = parseIcsEvents(exported);
-  assert.equal(reParsed.length, 2);
-  assert.equal(reParsed[0].title, "Nộp đồ án, bản PDF; cuối cùng");
-  assert.equal(reParsed[1].time, "14:30");
-  assert.equal(reParsed[1].note, "Mang laptop");
 });
 
 test("buildAiNoteSuggestion supports paragraphs, bullets, and Roman-numeral meeting format", () => {
@@ -484,4 +462,76 @@ test("detectConverterGroup and resolveDonutTargets map 4 groups and prioritize d
   assert.ok(fileSlices.includes("html"));
   assert.ok(fileSlices.includes("epub"));
   assert.equal(fileSlices.includes("webp"), false);
+});
+
+test("resolveNowLinePlacement places realtime bar before first slot, in between, and after last slot", () => {
+  const slots = buildTimeboxSlots({ startHour: 8, endHour: 22, stepMins: 60 }, []);
+  const lastIdx = slots.length - 1;
+  assert.deepEqual(resolveNowLinePlacement(slots, 21 * 60 + 3, false), { kind: "none" });
+  assert.deepEqual(resolveNowLinePlacement([], 10 * 60, true), { kind: "none" });
+  assert.deepEqual(resolveNowLinePlacement(slots, 7 * 60 + 15, true), {
+    kind: "before_slot",
+    index: 0,
+  });
+  assert.deepEqual(resolveNowLinePlacement(slots, 8 * 60, true), {
+    kind: "before_slot",
+    index: 0,
+  });
+  assert.deepEqual(resolveNowLinePlacement(slots, 10 * 60 + 15, true), {
+    kind: "before_slot",
+    index: 3,
+  });
+  assert.deepEqual(resolveNowLinePlacement(slots, 21 * 60, true), {
+    kind: "before_slot",
+    index: lastIdx,
+  });
+  assert.deepEqual(resolveNowLinePlacement(slots, 21 * 60 + 3, true), { kind: "after_last" });
+  assert.deepEqual(resolveNowLinePlacement(slots, 23 * 60 + 59, true), { kind: "after_last" });
+});
+
+test("computeFiveAreaBalance uses all 5 TASK_CATEGORIES, ignores archived, and finds lowestArea", () => {
+  const res = computeFiveAreaBalance([
+    { category: "work", status: "done" },
+    { category: "work", status: "todo" },
+    { category: "work", status: "archived" },
+    { category: "finance", status: "done" },
+    { category: "health", status: "todo" },
+  ]);
+  assert.equal(res.areas.length, 5);
+  assert.deepEqual(
+    res.areas.map((a) => [a.id, a.done, a.total, a.pct]),
+    [
+      ["work", 1, 2, 50],
+      ["finance", 1, 1, 100],
+      ["health", 0, 1, 0],
+      ["family", 0, 0, 0],
+      ["personal", 0, 0, 0],
+    ],
+  );
+  assert.equal(res.lowestArea?.id, "health");
+  assert.equal(computeFiveAreaBalance([]).lowestArea, null);
+});
+
+test("buildSevenDayRhythm builds Mon-Sun containing todayIso and computes daily percentages", () => {
+  // 2027-01-01 is Friday
+  const days = buildSevenDayRhythm(
+    [
+      { planned_date: "2026-12-28", status: "done" },
+      { planned_date: "2027-01-01", status: "done" },
+      { planned_date: "2027-01-01", status: "todo" },
+      { planned_date: "2027-01-01", status: "archived" },
+    ],
+    "2027-01-01",
+  );
+  assert.equal(days.length, 7);
+  assert.equal(days[0].iso, "2026-12-28");
+  assert.equal(days[0].dow, "T2");
+  assert.equal(days[0].pct, 100);
+  assert.equal(days[4].iso, "2027-01-01");
+  assert.equal(days[4].isToday, true);
+  assert.equal(days[4].done, 1);
+  assert.equal(days[4].total, 2);
+  assert.equal(days[4].pct, 50);
+  assert.equal(days[6].iso, "2027-01-03");
+  assert.equal(days[6].dow, "CN");
 });
