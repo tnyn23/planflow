@@ -1,4 +1,4 @@
-// Trang Hop & Boc bang (M6) theo bo cuc Option 3: Phong thu moi (Hero Recorder) <-> Kho bien ban (Ghi chu gon & Word .docx)
+// Trang Hop & Boc bang (M6): dieu huong qua sidebar (Ghi phien moi / Luu tru bien ban)
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -46,7 +46,6 @@ import { usePlanFlowStore } from "../../store/usePlanFlowStore";
 // Chong xu ly trung su kien upload khi React StrictMode mount/unmount 2 lan
 const handledTabUploads = new Set<string>();
 
-type SpaceMode = "studio" | "library";
 type SourceMode = "tab" | "app" | "screen" | "file";
 type RecMode = "audio" | "video";
 type OutputTab = "note" | "docx";
@@ -143,8 +142,8 @@ function ExtensionInstallGuide({
           <div className="min-w-0">
             <div className="font-bold">
               {connected
-                ? "Đã cài & kết nối Extension PlanFlow 1-Tab!"
-                : "Chưa phát hiện Extension — Cài 1 lần duy nhất (30 giây)"}
+                ? "Đã cài & kết nối One Tab!"
+                : "Chưa phát hiện tiện ích One Tab — Cài 1 lần duy nhất (30 giây)"}
             </div>
             <div className="text-[11.5px]" style={{ color: "var(--pf-muted)" }}>
               {connected
@@ -322,7 +321,7 @@ function ExtensionInstallGuide({
                   Bấm nút <b>{loadBtnName}</b> → dán đường dẫn ở Bước 1 → chọn thư mục{" "}
                   <b>planflow-tab-recorder</b> → bấm <b>Select Folder</b>. Sau đó bấm biểu tượng{" "}
                   <b>mảnh ghép (Extensions)</b> ở góc trên phải trình duyệt và bấm <b>Ghim (Pin)</b>{" "}
-                  cạnh <b>PlanFlow 1-Tab</b>.
+                  cạnh <b>PlanFlow One Tab</b>.
                 </div>
               </div>
             </div>
@@ -362,10 +361,19 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 export function MeetingsView() {
-  const { pushToast, quickCapture, mutateExtras, setActiveNoteId, setActiveTab } =
-    usePlanFlowStore();
+  const {
+    pushToast,
+    quickCapture,
+    mutateExtras,
+    setActiveNoteId,
+    setActiveTab,
+    meetingSubView,
+    setMeetingSubView,
+    activeMeetingId,
+    setActiveMeetingContext,
+  } = usePlanFlowStore();
 
-  const [space, setSpace] = useState<SpaceMode>("studio");
+  const [aiContextOpen, setAiContextOpen] = useState(false);
   const [recMode, setRecMode] = useState<RecMode>("audio");
   const [includeMic, setIncludeMic] = useState(false);
   const [autoStopIdx, setAutoStopIdx] = useState(2);
@@ -389,7 +397,6 @@ export function MeetingsView() {
   const [screens, setScreens] = useState<CapturableScreenDto[]>([]);
   const [selectedScreenIdx, setSelectedScreenIdx] = useState<number>(0);
   const [loadingScreens, setLoadingScreens] = useState(false);
-  const [includeSystemAudio, setIncludeSystemAudio] = useState(true);
   const [status, setStatus] = useState<MeetingRecordingStatusDto>(EMPTY_STATUS);
   const [records, setRecords] = useState<MeetingRecordDto[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string>("");
@@ -420,8 +427,13 @@ export function MeetingsView() {
     try {
       const list = await ipc.meetingListRecords();
       setRecords(list);
+      const wantedId = usePlanFlowStore.getState().activeMeetingId;
       setSelectedRecordId((prev) =>
-        list.some((r) => r.id === prev) ? prev : (list[0]?.id ?? ""),
+        list.some((r) => r.id === prev)
+          ? prev
+          : wantedId && list.some((r) => r.id === wantedId)
+            ? wantedId
+            : (list[0]?.id ?? ""),
       );
     } catch (err) {
       pushToast(formatApiError(err));
@@ -503,23 +515,23 @@ export function MeetingsView() {
       const payload = ev.payload;
       if (!payload.file_path || handledTabUploads.has(payload.file_path)) return;
       handledTabUploads.add(payload.file_path);
-      setProcessingMsg("Đang nén âm thanh 1-Tab & bóc băng qua Gemini AI...");
+      setProcessingMsg("Đang nén âm thanh One Tab & bóc băng qua Gemini AI...");
       try {
         const rec = await ipc.meetingProcessRecording({
           file_path: payload.file_path,
-          title: payload.title || "Cuộc họp 1-Tab",
+          title: payload.title || "Cuộc họp One Tab",
           mode: payload.mode === "video" ? "video" : "audio",
           source_kind: "tab",
-          source_label: "1 Tab trình duyệt (Cách ly)",
+          source_label: "One Tab (Cách ly)",
           industry_context: industryRef.current,
           custom_instructions: promptRef.current,
           duration_secs: payload.duration_secs,
         });
         setRecords((prev) => [rec, ...prev.filter((r) => r.id !== rec.id && r.media_path !== rec.media_path)]);
         setSelectedRecordId(rec.id);
-        setSpace("library");
+        setMeetingSubView("archive");
         setOutTab("note");
-        pushToast("Đã bóc băng xong bản ghi 1-Tab!");
+        pushToast("Đã bóc băng xong bản ghi One Tab!");
       } catch (err) {
         const msg = formatApiError(err);
         if (!msg.includes("MEETING_ALREADY_PROCESSING")) {
@@ -573,7 +585,7 @@ export function MeetingsView() {
         });
         setRecords((prev) => [rec, ...prev.filter((r) => r.id !== rec.id)]);
         setSelectedRecordId(rec.id);
-        setSpace("library");
+        setMeetingSubView("archive");
         setOutTab("note");
         pushToast(
           stopped.auto_stop_reason
@@ -626,7 +638,7 @@ export function MeetingsView() {
       });
       setRecords((prev) => [rec, ...prev.filter((r) => r.id !== rec.id)]);
       setSelectedRecordId(rec.id);
-      setSpace("library");
+      setMeetingSubView("archive");
       setOutTab("note");
       pushToast("Đã bóc băng & tạo biên bản xong!");
     } catch (err) {
@@ -662,8 +674,8 @@ export function MeetingsView() {
       setStatus(st);
       pushToast(
         st.extension_connected
-          ? "Đã kết nối thành công với Extension PlanFlow 1-Tab!"
-          : "Chưa thấy tín hiệu từ Extension. Hãy cài theo 4 bước bên dưới rồi mở popup Extension 1 lần.",
+          ? "Đã kết nối thành công với tiện ích One Tab!"
+          : "Chưa thấy tín hiệu từ One Tab. Hãy cài theo 4 bước bên dưới rồi mở popup 1 lần.",
       );
     } catch (err) {
       pushToast(formatApiError(err));
@@ -760,6 +772,30 @@ export function MeetingsView() {
 
   const selectedRecord = records.find((r) => r.id === selectedRecordId) ?? records[0] ?? null;
 
+  // Dong bo bien ban dang mo voi Bo nao AI (khong ghi de target dang cho tu nut open_meeting)
+  useEffect(() => {
+    if (records.length === 0 || !selectedRecord || selectedRecord.id !== selectedRecordId) return;
+    if (
+      activeMeetingId &&
+      activeMeetingId !== selectedRecordId &&
+      records.some((r) => r.id === activeMeetingId)
+    ) {
+      return;
+    }
+    setActiveMeetingContext(selectedRecord.id, selectedRecord.title);
+  }, [activeMeetingId, records, selectedRecord, selectedRecordId, setActiveMeetingContext]);
+
+  // Nhay toi dung bien ban khi nguoi dung bam action tu Bo nao AI
+  useEffect(() => {
+    if (
+      activeMeetingId &&
+      activeMeetingId !== selectedRecordId &&
+      records.some((r) => r.id === activeMeetingId)
+    ) {
+      setSelectedRecordId(activeMeetingId);
+    }
+  }, [activeMeetingId, records, selectedRecordId]);
+
   // Nap URL stream video/audio local (co token + HTTP Range 206 de tua muot)
   useEffect(() => {
     setEditingTitle(false);
@@ -829,54 +865,6 @@ export function MeetingsView() {
 
   return (
     <div className="flex flex-col gap-4 pb-10">
-      {/* Thanh chuyen 2 khong gian (Option 3) */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="inline-flex items-center gap-1 rounded-xl p-1"
-          style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-        >
-          <button
-            type="button"
-            onClick={() => setSpace("studio")}
-            className="flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-bold transition-all"
-            style={{
-              backgroundColor: space === "studio" ? "var(--pf-card)" : "transparent",
-              color: space === "studio" ? "var(--pf-text)" : "var(--pf-muted)",
-              boxShadow: space === "studio" ? "0 2px 8px rgba(0,0,0,0.08)" : "none",
-            }}
-          >
-            <MicColorIcon size={16} />
-            Phòng thu mới
-          </button>
-          <button
-            type="button"
-            onClick={() => setSpace("library")}
-            className="flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-[13px] font-bold transition-all"
-            style={{
-              backgroundColor: space === "library" ? "var(--pf-card)" : "transparent",
-              color: space === "library" ? "var(--pf-text)" : "var(--pf-muted)",
-              boxShadow: space === "library" ? "0 2px 8px rgba(0,0,0,0.08)" : "none",
-            }}
-          >
-            <MicrosoftWordLogo size={15} />
-            Kho biên bản ({records.length})
-          </button>
-        </div>
-
-        <div
-          className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[12px] font-semibold"
-          style={{
-            backgroundColor: industry.trim()
-              ? "color-mix(in srgb, var(--pf-success) 13%, var(--pf-card))"
-              : "color-mix(in srgb, var(--pf-purple) 12%, var(--pf-card))",
-            color: industry.trim() ? "var(--pf-success)" : "var(--pf-purple)",
-          }}
-        >
-          <AugmentAiLogo size={14} />
-          {industry.trim() ? `Ngữ cảnh: ${industry.trim()}` : "AI tự động phân loại"}
-        </div>
-      </div>
-
       <input
         ref={fileInputRef}
         type="file"
@@ -899,8 +887,8 @@ export function MeetingsView() {
         </div>
       )}
 
-      {space === "studio" ? (
-        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-4">
+      {meetingSubView === "record" ? (
+        <div className="mx-auto flex w-full max-w-[680px] flex-col gap-3">
           {/* The Hero Recorder */}
           <section
             className="rounded-[20px] p-6 text-center transition-all"
@@ -946,7 +934,7 @@ export function MeetingsView() {
                   : status.active
                     ? `Đang ghi App: ${status.title}`
                     : status.extension_connected
-                      ? "Extension 1-Tab: Đã nối"
+                      ? "One Tab: Đã nối"
                       : "Chọn nguồn để bắt đầu ghi"}
               </button>
               <span
@@ -986,7 +974,7 @@ export function MeetingsView() {
             <p className="mt-0.5 text-[12.5px]" style={{ color: "var(--pf-muted)" }}>
               {isRecordingLive
                 ? "Bấm nút vuông đỏ để dừng và tự động bóc băng qua Gemini AI"
-                : "Bấm nút tròn cam để chọn Cửa sổ ứng dụng, 1 Tab (Extension) hoặc Tệp có sẵn"}
+                : "Bấm nút tròn cam để chọn One Tab, Cửa sổ ứng dụng, Toàn màn hình hoặc Tệp có sẵn"}
             </p>
 
             {/* Song am phan hoi trung thuc theo muc am luong THAT (0 = dung phang) */}
@@ -1103,110 +1091,148 @@ export function MeetingsView() {
             </div>
           </section>
 
-          {/* The Ngu canh AI: chi 2 truong tuy chon */}
-          <section className="pf-card flex flex-col gap-2.5 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[13.5px] font-bold">
+          {/* Thanh Boi canh AI thu gon gon gang 1 dong */}
+          <section className="pf-card overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setAiContextOpen((v) => !v)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:opacity-90"
+            >
+              <div className="flex min-w-0 items-center gap-2.5 text-[13px] font-bold">
                 <span
-                  className="flex h-7 w-7 items-center justify-center rounded-lg"
-                  style={{ backgroundColor: "color-mix(in srgb, var(--pf-purple) 14%, var(--pf-card))", color: "var(--pf-purple)" }}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+                  style={{
+                    backgroundColor: "color-mix(in srgb, var(--pf-purple) 14%, var(--pf-card))",
+                    color: "var(--pf-purple)",
+                  }}
                 >
-                  <AugmentAiLogo size={16} />
+                  <AugmentAiLogo size={14} />
                 </span>
-                Ngữ cảnh AI (Tùy chọn)
-              </div>
-              <span
-                className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-                style={{
-                  backgroundColor: industry.trim()
-                    ? "color-mix(in srgb, var(--pf-success) 13%, var(--pf-card))"
-                    : "color-mix(in srgb, var(--pf-purple) 12%, var(--pf-card))",
-                  color: industry.trim() ? "var(--pf-success)" : "var(--pf-purple)",
-                }}
-              >
-                {industry.trim() ? "Đã chỉ định ngành" : "Để trống → AI tự phân loại"}
-              </span>
-            </div>
-
-            <input
-              type="text"
-              value={industry}
-              onChange={(e) => setIndustry(e.target.value)}
-              placeholder="Ngành nghề / loại cuộc họp (vd: CNTT / Họp đồ án)"
-              className="rounded-xl px-3 py-2 text-[12.5px] outline-none"
-              style={{
-                backgroundColor: "var(--pf-bg)",
-                border: "1.5px solid var(--pf-border)",
-              }}
-            />
-
-            <div className="flex flex-wrap gap-1.5">
-              {INDUSTRY_SUGGESTIONS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setIndustry(s)}
-                  className="cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                <span>Bối cảnh AI</span>
+                <span
+                  className="truncate rounded-full px-2 py-0.5 text-[11px] font-semibold"
                   style={{
                     backgroundColor:
-                      industry === s
-                        ? "color-mix(in srgb, var(--pf-purple) 15%, var(--pf-card))"
+                      industry.trim() || customPrompt.trim()
+                        ? "color-mix(in srgb, var(--pf-success) 13%, var(--pf-card))"
                         : "var(--pf-bg)",
-                    border: `1px solid ${industry === s ? "var(--pf-purple)" : "var(--pf-border)"}`,
-                    color: industry === s ? "var(--pf-purple)" : "var(--pf-muted)",
+                    color:
+                      industry.trim() || customPrompt.trim()
+                        ? "var(--pf-success)"
+                        : "var(--pf-muted)",
                   }}
                 >
-                  {s}
-                </button>
-              ))}
-              {industry.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setIndustry("")}
-                  className="cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold"
-                  style={{
-                    backgroundColor: "var(--pf-bg)",
-                    border: "1px solid var(--pf-border)",
-                    color: "var(--pf-muted)",
-                  }}
-                >
-                  Xóa để AI tự nhận
-                </button>
-              )}
-            </div>
+                  {industry.trim()
+                    ? industry.trim()
+                    : customPrompt.trim()
+                      ? "Đã cấu hình"
+                      : "Tự động phân loại"}
+                </span>
+              </div>
+              <span
+                className="shrink-0 text-[12px] font-semibold"
+                style={{ color: "var(--pf-accent)" }}
+              >
+                {aiContextOpen ? "Thu gọn" : "Tùy chỉnh"}
+              </span>
+            </button>
 
-            <textarea
-              value={customPrompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-              placeholder="Chỉ dẫn riêng cho AI (tùy bạn nhập, vd: ghi kỹ yêu cầu sửa bài, con số, tên người nói và deadline...)"
-              rows={2}
-              className="resize-y rounded-xl px-3 py-2 text-[12.5px] leading-relaxed outline-none"
-              style={{
-                backgroundColor: "var(--pf-bg)",
-                border: "1.5px solid var(--pf-border)",
-              }}
-            />
+            {aiContextOpen && (
+              <div
+                className="flex flex-col gap-3 border-t px-4 py-3.5"
+                style={{ borderColor: "var(--pf-rule)" }}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11.5px] font-bold" style={{ color: "var(--pf-muted)" }}>
+                      Lĩnh vực / loại cuộc họp
+                    </label>
+                    {(industry.trim() || customPrompt.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIndustry("");
+                          setCustomPrompt("");
+                        }}
+                        className="cursor-pointer text-[11px] font-semibold hover:underline"
+                        style={{ color: "var(--pf-muted)" }}
+                      >
+                        Đặt lại
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={industry}
+                    onChange={(e) => setIndustry(e.target.value)}
+                    placeholder="Để trống để AI tự phân loại (vd: CNTT / Họp đồ án)"
+                    className="rounded-lg px-3 py-2 text-[12.5px] outline-none"
+                    style={{
+                      backgroundColor: "var(--pf-bg)",
+                      border: "1px solid var(--pf-border)",
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {INDUSTRY_SUGGESTIONS.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setIndustry(industry === s ? "" : s)}
+                        className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors"
+                        style={{
+                          backgroundColor:
+                            industry === s
+                              ? "color-mix(in srgb, var(--pf-purple) 14%, var(--pf-card))"
+                              : "transparent",
+                          border: `1px solid ${industry === s ? "var(--pf-purple)" : "var(--pf-border)"}`,
+                          color: industry === s ? "var(--pf-purple)" : "var(--pf-muted)",
+                        }}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11.5px] font-bold" style={{ color: "var(--pf-muted)" }}>
+                    Chỉ dẫn tóm tắt (tùy chọn)
+                  </label>
+                  <textarea
+                    value={customPrompt}
+                    onChange={(e) => setCustomPrompt(e.target.value)}
+                    placeholder="vd: Ghi kỹ yêu cầu sửa bài, con số, tên người nói và deadline..."
+                    rows={2}
+                    className="resize-y rounded-lg px-3 py-2 text-[12.5px] leading-relaxed outline-none"
+                    style={{
+                      backgroundColor: "var(--pf-bg)",
+                      border: "1px solid var(--pf-border)",
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </section>
         </div>
       ) : (
-        /* Kho bien ban (2 cot can doi) */
+        /* Luu tru bien ban (2 cot can doi) */
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[290px_minmax(0,1fr)]">
           <aside className="pf-card flex flex-col gap-2.5 p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <strong className="text-[13.5px]">Lịch sử ({records.length})</strong>
+              <strong className="text-[13.5px]">Lưu trữ ({records.length})</strong>
               <button
                 type="button"
-                onClick={() => setSpace("studio")}
+                onClick={() => setMeetingSubView("record")}
                 className="cursor-pointer rounded-lg px-2.5 py-1 text-[11.5px] font-bold text-white"
                 style={{ backgroundColor: "var(--pf-accent)" }}
               >
-                + Ghi mới
+                + Ghi phiên mới
               </button>
             </div>
 
             {records.length === 0 ? (
               <div className="py-8 text-center text-[12.5px]" style={{ color: "var(--pf-muted)" }}>
-                Chưa có biên bản họp nào. Chuyển sang <strong>Phòng thu mới</strong> để ghi hoặc thả file.
+                Chưa có biên bản họp nào. Chuyển sang <strong>Ghi phiên mới</strong> để bắt đầu.
               </div>
             ) : (
               <div className="flex flex-col gap-2">
@@ -1655,7 +1681,7 @@ export function MeetingsView() {
             <div className="grid grid-cols-4 border-b px-3" style={{ borderColor: "var(--pf-border)" }}>
               {(
                 [
-                  ["tab", "1 Tab (Extension)"],
+                  ["tab", "One Tab"],
                   ["app", "Cửa sổ ứng dụng"],
                   ["screen", "Toàn màn hình"],
                   ["file", "Tệp có sẵn"],
@@ -1828,6 +1854,7 @@ export function MeetingsView() {
                             void ipc
                               .meetingStartAppRecording({
                                 pid: picked.pid,
+                                hwnd: picked.hwnd,
                                 windowTitle: picked.title,
                                 mode: recMode,
                                 includeMic,
@@ -1944,89 +1971,35 @@ export function MeetingsView() {
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={meetingTitleInput}
-                        onChange={(e) => setMeetingTitleInput(e.target.value)}
-                        placeholder="Tên cuộc họp (tùy chọn)"
-                        className="min-w-[200px] flex-1 rounded-xl px-3 py-2 text-[12px] outline-none"
-                        style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-                      />
-                      <div
-                        className="inline-flex rounded-xl p-0.5"
-                        style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setRecMode("video")}
-                          className="cursor-pointer rounded-lg px-3 py-1.5 text-[11.5px] font-bold"
-                          style={{
-                            backgroundColor: recMode === "video" ? "var(--pf-card)" : "transparent",
-                            color: recMode === "video" ? "var(--pf-accent)" : "var(--pf-muted)",
-                          }}
-                        >
-                          Video MP4
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRecMode("audio")}
-                          className="cursor-pointer rounded-lg px-3 py-1.5 text-[11.5px] font-bold"
-                          style={{
-                            backgroundColor: recMode === "audio" ? "var(--pf-card)" : "transparent",
-                            color: recMode === "audio" ? "var(--pf-accent)" : "var(--pf-muted)",
-                          }}
-                        >
-                          Chỉ âm thanh
-                        </button>
-                      </div>
-                    </div>
+                    <input
+                      type="text"
+                      value={meetingTitleInput}
+                      onChange={(e) => setMeetingTitleInput(e.target.value)}
+                      placeholder="Tên cuộc họp (tùy chọn)"
+                      className="w-full rounded-xl px-3 py-2 text-[12px] outline-none"
+                      style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+                    />
 
-                    <div className="flex flex-col gap-2">
-                      <div
-                        className="flex items-center justify-between rounded-xl px-3.5 py-2.5 text-[12px]"
-                        style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+                    <div
+                      className="flex items-center justify-between rounded-xl px-3.5 py-2.5 text-[12px]"
+                      style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+                    >
+                      <span className="font-semibold">Thu kèm Mic của bạn (khi bạn nói trong cuộc họp)</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={includeMic}
+                        aria-label="Thu kèm Mic của bạn"
+                        onClick={toggleIncludeMic}
+                        className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200"
+                        style={{
+                          backgroundColor: includeMic ? "var(--pf-success)" : "var(--pf-border)",
+                        }}
                       >
-                        <span className="font-semibold">Thu âm thanh hệ thống (loa máy tính)</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={includeSystemAudio}
-                          aria-label="Thu âm thanh hệ thống"
-                          onClick={() => setIncludeSystemAudio((v) => !v)}
-                          className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200"
-                          style={{
-                            backgroundColor: includeSystemAudio
-                              ? "var(--pf-success)"
-                              : "var(--pf-border)",
-                          }}
-                        >
-                          <span
-                            className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${includeSystemAudio ? "translate-x-[22px]" : "translate-x-0.5"}`}
-                          />
-                        </button>
-                      </div>
-                      <div
-                        className="flex items-center justify-between rounded-xl px-3.5 py-2.5 text-[12px]"
-                        style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-                      >
-                        <span className="font-semibold">Thu kèm Mic của bạn (khi bạn nói)</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={includeMic}
-                          aria-label="Thu kèm Mic của bạn"
-                          onClick={toggleIncludeMic}
-                          className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200"
-                          style={{
-                            backgroundColor: includeMic ? "var(--pf-success)" : "var(--pf-border)",
-                          }}
-                        >
-                          <span
-                            className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${includeMic ? "translate-x-[22px]" : "translate-x-0.5"}`}
-                          />
-                        </button>
-                      </div>
+                        <span
+                          className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${includeMic ? "translate-x-[22px]" : "translate-x-0.5"}`}
+                        />
+                      </button>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1">
@@ -2065,7 +2038,7 @@ export function MeetingsView() {
                                 width: picked.width,
                                 height: picked.height,
                                 mode: recMode,
-                                includeSystemAudio,
+                                includeSystemAudio: true,
                                 includeMic,
                                 autoStopMins: stopRule.autoStopMins,
                                 silenceStopMins: stopRule.silenceStopMins,

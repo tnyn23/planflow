@@ -400,29 +400,49 @@ export function AiTrainTab() {
       <div className="pf-card flex flex-col gap-2.5 p-3.5">
         <div className="flex items-center gap-1.5 text-xs font-bold">
           <MagicStick3 weight="BoldDuotone" size={15} color="#7c3aed" />
-          Tầng 1: Hồ sơ & Phong cách Trợ lý AI
+          Tầng 1: Hồ sơ & Phong cách Bộ não AI
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
           {(
             [
-              { id: "strict_mentor", label: "Strict Mentor" },
-              { id: "gentle", label: "Nhẹ nhàng" },
-              { id: "concise", label: "Ngắn gọn" },
+              {
+                id: "companion_mentor",
+                label: "Người bạn & Người thầy",
+                desc: "Khuyên dùng · Diễn giải sâu, ấm áp, gợi mở",
+              },
+              {
+                id: "gentle",
+                label: "Nhẹ nhàng",
+                desc: "Khích lệ, gần gũi, giảm áp lực",
+              },
+              {
+                id: "concise",
+                label: "Ngắn gọn",
+                desc: "Súc tích, thẳng trọng tâm",
+              },
+              {
+                id: "strict_mentor",
+                label: "Kỷ luật (Strict)",
+                desc: "Thẳng thắn, tập trung nút thắt",
+              },
             ] as const
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTone(t.id)}
-              className="cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-bold"
+              className="flex cursor-pointer flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 text-left"
               style={{
                 backgroundColor: tone === t.id ? "var(--pf-accent-soft)" : "var(--pf-bg)",
                 border: `1px solid ${tone === t.id ? "var(--pf-accent)" : "var(--pf-border)"}`,
                 color: tone === t.id ? "var(--pf-accent)" : "var(--pf-text)",
               }}
             >
-              {t.label}
+              <span className="text-[11px] font-bold">{t.label}</span>
+              <span className="text-[10px] font-normal leading-snug" style={{ color: "var(--pf-muted)" }}>
+                {t.desc}
+              </span>
             </button>
           ))}
         </div>
@@ -431,7 +451,7 @@ export function AiTrainTab() {
           rows={3}
           value={profile}
           onChange={(e) => setProfile(e.target.value)}
-          placeholder="Ví dụ: Mình làm quản lý vận hành, khung giờ tập trung tốt nhất là 08:30–11:30, buổi tối ưu tiên thể thao & gia đình..."
+          placeholder="Ví dụ: Mình là sinh viên năm 4 CNTT / quản lý vận hành, thích giải thích có ví dụ thực tế, khung giờ tập trung tốt nhất là 08:30–11:30..."
           className="rounded-xl p-2.5 text-xs leading-relaxed outline-none"
           style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
         />

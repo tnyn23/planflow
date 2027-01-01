@@ -17,6 +17,10 @@ use planflow_tasks_application::{
 
 const MS_PER_DAY: i64 = 86_400_000;
 const VN_OFFSET_MS: i64 = 7 * 3_600_000;
+const EXTRAS_BLOB_KEY: &str = "planflow_workspace_extras_v2";
+const MEETINGS_BLOB_KEY: &str = "planflow_meetings_v1";
+const WORK_DAY_START_MIN: i32 = 8 * 60;
+const WORK_DAY_END_MIN: i32 = 22 * 60;
 
 pub trait AiReviewIdGenerator: Send + Sync {
     fn next_id(&self) -> String;
@@ -124,9 +128,47 @@ pub struct AiChatTurn {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiPageContext {
+    #[serde(default)]
+    pub active_tab: String,
+    #[serde(default)]
+    pub active_note_id: Option<String>,
+    #[serde(default)]
+    pub active_note_title: Option<String>,
+    #[serde(default)]
+    pub active_meeting_id: Option<String>,
+    #[serde(default)]
+    pub active_meeting_title: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AiChatActionDto {
+    pub kind: String,
+    pub label: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub planned_date: Option<String>,
+    #[serde(default)]
+    pub timebox_start_min: Option<i32>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub target_tab: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AiChatReplyDto {
     pub reply: String,
+    #[serde(default)]
+    pub actions: Vec<AiChatActionDto>,
+    #[serde(default)]
+    pub follow_ups: Vec<String>,
     pub provider_used: String,
     pub used_fallback: bool,
 }
@@ -291,6 +333,59 @@ struct LlmSuggestionJson {
 }
 
 #[derive(Debug, Deserialize)]
+struct LlmBrainChatActionJson {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    planned_date: Option<String>,
+    #[serde(default)]
+    timebox_start_min: Option<i32>,
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    priority: Option<String>,
+    #[serde(default)]
+    target_id: Option<String>,
+    #[serde(default)]
+    target_tab: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmBrainChatJson {
+    #[serde(default)]
+    reply_md: String,
+    #[serde(default)]
+    actions: Vec<LlmBrainChatActionJson>,
+    #[serde(default)]
+    follow_ups: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NoteContextItem {
+    id: String,
+    title: String,
+    kind: String,
+    date: String,
+    snippet: String,
+    is_active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MeetingContextItem {
+    id: String,
+    title: String,
+    created_at: String,
+    summary: String,
+    decisions: Vec<String>,
+    actions: Vec<String>,
+    is_active: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct LlmNoteRewriteJson {
     html: String,
     #[serde(default)]
@@ -392,6 +487,7 @@ pub trait AiReviewModuleApi: Send + Sync {
         date: &str,
         message: &str,
         history: Vec<AiChatTurn>,
+        page_context: Option<AiPageContext>,
     ) -> DomainResult<AiChatReplyDto>;
     fn rewrite_note(&self, raw_text: &str, mode: &str) -> DomainResult<AiNoteRewriteDto>;
     fn transcribe_audio(
@@ -514,13 +610,14 @@ impl AiReviewService {
 
     fn build_personalized_system_prompt(&self, cfg: &AiConfigDto) -> DomainResult<String> {
         let tone_desc = match cfg.persona_tone.as_str() {
-            "gentle" => "Nhẹ nhàng, khích lệ, thực tế, không gây áp lực.",
-            "concise" => "Cực kỳ ngắn gọn, súc tích, ưu tiên gạch đầu dòng hành động.",
-            _ => "Strict Mentor: thẳng thắn, sắc bén, bảo vệ tối đa 3 việc trọng tâm (MIT) và chỉ rõ rủi ro quá tải.",
+            "gentle" => "Nhẹ nhàng, khích lệ, gần gũi, thực tế, không gây áp lực.",
+            "concise" => "Chuyên nghiệp, cực kỳ ngắn gọn, súc tích, ưu tiên gạch đầu dòng hành động rõ ràng.",
+            "strict_mentor" => "Kỷ luật & thẳng thắn: phân tích trực diện nút thắt, ưu tiên bảo vệ việc quan trọng nhất, nhưng vẫn tôn trọng và mang tính xây dựng.",
+            _ => "Người bạn & Người thầy: ấm áp, tôn trọng, chuyên nghiệp và sắc sảo. Trả lời thẳng vào câu hỏi rồi diễn giải bản chất ('vì sao'), gợi mở góc nhìn sâu hơn và đề xuất bước hành động thực tế; ghi nhận điểm làm tốt trước khi góp ý điều chỉnh.",
         };
 
         let mut prompt = format!(
-            "Bạn là Trợ lý Kế hoạch Cá nhân trong ứng dụng PlanFlow. Trả lời bằng tiếng Việt tự nhiên, rõ ràng.\nPhong cách: {tone_desc}\nQuy tắc hệ thống bắt buộc: Không bao giờ gợi ý ghi đè tự động lên trường đang khóa Manual (BR-002)."
+            "Bạn là Bộ não trung tâm, Người bạn đồng hành & Người thầy chuyên nghiệp trong ứng dụng PlanFlow.\nPhong cách: {tone_desc}\n\n[Kiến trúc hiện tại của PlanFlow]\n- Tổng quan: nhịp độ hôm nay và cân bằng 5 mảng (Công việc, Tài chính, Sức khỏe, Gia đình, Cá nhân).\n- Kế hoạch: Hôm nay (trục giờ Timebox 08:00–22:00), Tuần, Lịch.\n- Ghi chú: kho ghi chú, nhật ký ngày, liên kết tham khảo.\n- Họp & Bóc băng: ghi âm/video One Tab, Cửa sổ hoặc Toàn màn hình; lưu trữ biên bản họp và đầu việc.\n- Đổi file: chuyển đổi định dạng tài liệu, ảnh, âm thanh.\n\n[Nguyên tắc trả lời]\n1. Trả lời bằng tiếng Việt tự nhiên, chuyên nghiệp, dùng Markdown rõ ràng (**in đậm**, gạch đầu dòng, chia ý mạch lạc).\n2. Với câu hỏi kiến thức, kỹ năng, viết lách, học tập hay gỡ rối: trả lời sâu sắc, giải thích rõ bản chất ('vì sao') kèm ví dụ hoặc hướng mở rộng; liên hệ với lịch/ghi chú/biên bản thật của người dùng khi thấy hữu ích.\n3. Với câu hỏi về dữ liệu PlanFlow: chỉ trích dẫn đúng dữ liệu thật có trong ngữ cảnh; tuyệt đối không bịa việc, không bịa ID, không nhắc lại khái niệm cũ đã bỏ (như cảnh báo quá tải cứng hay ép 3 MIT).\n4. Không bao giờ gợi ý ghi đè tự động lên trường đang khóa Manual (BR-002)."
         );
 
         if !cfg.user_profile_md.trim().is_empty() {
@@ -703,21 +800,27 @@ impl AiReviewModuleApi for AiReviewService {
 
     fn run_daily_review(&self, date: &str) -> DomainResult<AiReviewDto> {
         let tasks = self.tasks_api.list_by_day(date)?;
+        let week_tasks = self.tasks_api.list_week().unwrap_or_default();
         let milestones = self.milestones_api.list_milestones()?;
         let settings = self.settings_api.get_settings()?;
+
+        let free_slots = compute_free_timebox_slots(&tasks, WORK_DAY_START_MIN, WORK_DAY_END_MIN);
+        let free_slots_str = format_free_slots(&free_slots);
+        let five_areas = summarize_five_areas(&week_tasks);
 
         let task_lines: Vec<String> = tasks
             .iter()
             .map(|t| {
+                let slot = format_task_timebox(t);
                 format!(
-                    "- id={} | title=\"{}\" | status={} | cat={} | P={} | quad={} | MIT={} | est={}m | locked={:?}",
+                    "- id={} | {} | title=\"{}\" | status={} | cat={} | P={} | quad={} | est={}m | locked={:?}",
                     t.id,
+                    slot,
                     t.title,
                     t.status,
                     t.category,
                     t.priority,
                     t.quadrant,
-                    t.is_mit,
                     t.estimate_minutes.unwrap_or(30),
                     t.locked_fields
                 )
@@ -734,8 +837,7 @@ impl AiReviewModuleApi for AiReviewService {
             .collect();
 
         let user_prompt = format!(
-            "Đánh giá kế hoạch ngày {date} (ngưỡng tải Deep Work: {} phút).\n\nCông việc trong ngày:\n{}\n\nCác Mốc đang theo dõi:\n{}\n\nHãy trả về JSON đúng cấu trúc:\n{{\"score_0_100\": 85, \"summary_md\": \"Nhận xét ngắn gọn 2-3 câu\", \"suggestions\": [{{\"target_work_item_id\": \"<id thật từ danh sách>\", \"action_kind\": \"reprioritize|defer|schedule\", \"title\": \"Tiêu đề ngắn\", \"reason\": \"Lý do\", \"priority\": \"P1|P2|P3|P4 hoặc null\", \"quadrant\": \"do_now|schedule|delegate|eliminate|someday hoặc null\", \"planned_date\": \"YYYY-MM-DD hoặc null\"}}]}}\nChỉ tạo tối đa 3 gợi ý có target_work_item_id khớp đúng id thật ở trên.",
-            settings.daily_capacity_minutes,
+            "Nhìn lại kế hoạch ngày {date} với giọng điệu ấm áp, chuyên nghiệp, mang tính đồng hành (không phán xét, không nhắc cảnh báo quá tải cứng hay MIT).\n\nKhoảng giờ trống hôm nay (08:00–22:00): {free_slots_str}\nCân bằng 5 mảng tuần này: {five_areas}\n\nCông việc trong ngày:\n{}\n\nCác Mốc đang theo dõi:\n{}\n\nHãy trả về JSON đúng cấu trúc:\n{{\"score_0_100\": 85, \"summary_md\": \"Nhận xét ấm áp, rõ ràng 2-3 câu về nhịp độ thực tế, khung giờ trống nổi bật và gợi ý cân bằng 5 mảng\", \"suggestions\": [{{\"target_work_item_id\": \"<id thật từ danh sách>\", \"action_kind\": \"reprioritize|defer|schedule\", \"title\": \"Tiêu đề ngắn\", \"reason\": \"Lý do\", \"priority\": \"P1|P2|P3|P4 hoặc null\", \"quadrant\": \"do_now|schedule|delegate|eliminate|someday hoặc null\", \"planned_date\": \"YYYY-MM-DD hoặc null\"}}]}}\nChỉ tạo tối đa 3 gợi ý có target_work_item_id khớp đúng id thật ở trên.",
             if task_lines.is_empty() {
                 "(Trống)".to_string()
             } else {
@@ -892,6 +994,7 @@ impl AiReviewModuleApi for AiReviewService {
         date: &str,
         message: &str,
         history: Vec<AiChatTurn>,
+        page_context: Option<AiPageContext>,
     ) -> DomainResult<AiChatReplyDto> {
         let cleaned = message.trim();
         if cleaned.is_empty() {
@@ -904,44 +1007,54 @@ impl AiReviewModuleApi for AiReviewService {
         let day_tasks = self.tasks_api.list_by_day(date)?;
         let week_tasks = self.tasks_api.list_week()?;
         let milestones = self.milestones_api.list_milestones()?;
-        let settings = self.settings_api.get_settings()?;
+        let extras_blob = self
+            .settings_api
+            .get_workspace_blob(EXTRAS_BLOB_KEY)
+            .ok()
+            .flatten();
+        let meetings_blob = self
+            .settings_api
+            .get_workspace_blob(MEETINGS_BLOB_KEY)
+            .ok()
+            .flatten();
 
-        let active_mins: i32 = day_tasks
+        let ctx = page_context.unwrap_or_default();
+        let free_slots =
+            compute_free_timebox_slots(&day_tasks, WORK_DAY_START_MIN, WORK_DAY_END_MIN);
+        let free_slots_str = format_free_slots(&free_slots);
+        let five_areas_str = summarize_five_areas(&week_tasks);
+        let notes_ctx = extract_relevant_notes(
+            extras_blob.as_deref(),
+            cleaned,
+            ctx.active_note_id.as_deref(),
+        );
+        let meetings_ctx = extract_relevant_meetings(
+            meetings_blob.as_deref(),
+            cleaned,
+            ctx.active_meeting_id.as_deref(),
+        );
+        let valid_note_ids: Vec<String> = notes_ctx.iter().map(|n| n.id.clone()).collect();
+        let valid_meeting_ids: Vec<String> = meetings_ctx.iter().map(|m| m.id.clone()).collect();
+
+        let done_today = day_tasks.iter().filter(|t| t.status == "done").count();
+        let pending_today = day_tasks
             .iter()
-            .filter(|t| t.status != "done")
-            .map(|t| t.estimate_minutes.unwrap_or(30))
-            .sum();
+            .filter(|t| t.status != "done" && t.status != "archived")
+            .count();
         let done_week = week_tasks.iter().filter(|t| t.status == "done").count();
-        let waiting_list: Vec<String> = week_tasks
-            .iter()
-            .filter_map(|t| {
-                t.waiting_for_person
-                    .as_ref()
-                    .map(|p| format!("\"{}\" (chờ {p})", t.title))
-            })
-            .take(5)
-            .collect();
 
-        let recent_history: String = history
-            .iter()
-            .rev()
-            .take(6)
-            .rev()
-            .map(|h| format!("{}: {}", h.role, h.text))
-            .collect::<Vec<_>>()
-            .join("\n");
-
+        let page_summary = format_page_context(&ctx);
         let today_summary: String = day_tasks
             .iter()
             .map(|t| {
                 format!(
-                    "- [{}] {} ({}, {}, {}m{})",
+                    "- [{}] {} | {} ({}, {}, {}p)",
                     t.status,
+                    format_task_timebox(t),
                     t.title,
-                    t.category,
+                    area_label(&t.category),
                     t.priority,
-                    t.estimate_minutes.unwrap_or(30),
-                    if t.is_mit { ", MIT" } else { "" }
+                    t.estimate_minutes.unwrap_or(30)
                 )
             })
             .collect::<Vec<_>>()
@@ -949,6 +1062,7 @@ impl AiReviewModuleApi for AiReviewService {
 
         let ms_summary: String = milestones
             .iter()
+            .take(6)
             .map(|m| {
                 format!(
                     "- {} (đích {}, {}%)",
@@ -958,43 +1072,75 @@ impl AiReviewModuleApi for AiReviewService {
             .collect::<Vec<_>>()
             .join("\n");
 
+        let notes_summary = format_notes_context(&notes_ctx);
+        let meetings_summary = format_meetings_context(&meetings_ctx);
+
+        let recent_history: String = history
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .map(|h| format!("{}: {}", h.role, truncate_utf8(&h.text, 400)))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let today_vn = self.today_vn_context();
         let user_prompt = format!(
-            "[Ngữ cảnh dữ liệu thật PlanFlow ngày {date}]\n- Tải còn lại hôm nay: {active_mins}/{} phút\n- Tiến độ tuần: {done_week}/{} việc đã xong\n- Công việc hôm nay:\n{}\n- Việc đang chờ phản hồi: {}\n- Mốc sắp tới:\n{}\n\n[Hội thoại gần đây]\n{}\n\n[Câu hỏi người dùng]\n{cleaned}",
-            settings.daily_capacity_minutes,
+            "[Thời điểm hiện tại]\n- Hôm nay: {today_vn} | Ngày đang xem: {date}\n\n[Màn hình người dùng đang mở]\n{page_summary}\n\n[Lịch hôm nay & Timebox]\n- Hoàn thành: {done_today} xong, {pending_today} còn lại | Tuần: {done_week}/{} việc xong\n- Khoảng giờ trống (08:00–22:00): {free_slots_str}\n- Danh sách hôm nay:\n{}\n\n[Cân bằng 5 mảng tuần này]\n{five_areas_str}\n\n[Ghi chú liên quan / đang mở]\n{notes_summary}\n\n[Biên bản họp gần đây / đang mở]\n{meetings_summary}\n\n[Mốc quan trọng]\n{}\n\n[Hội thoại gần đây]\n{}\n\n[Câu hỏi người dùng]\n{cleaned}\n\n[Định dạng trả lời bắt buộc]\nTrả về JSON đúng mẫu sau:\n{{\"reply_md\": \"Câu trả lời Markdown chuyên nghiệp, ấm áp, có diễn giải bản chất & ví dụ khi cần\", \"actions\": [{{\"kind\": \"add_task|open_note|open_meeting|open_tab\", \"label\": \"Nhãn nút ngắn\", \"title\": \"(cho add_task)\", \"planned_date\": \"YYYY-MM-DD (tùy chọn)\", \"timebox_start_min\": 840, \"category\": \"work|finance|health|family|personal\", \"priority\": \"P1|P2|P3|P4\", \"target_id\": \"(id thật cho open_note/open_meeting)\", \"target_tab\": \"dashboard|daily|weekly|calendar|notes|meetings|converter\"}}], \"follow_ups\": [\"Câu hỏi gợi mở tiếp 1?\", \"Câu hỏi gợi mở tiếp 2?\"]}}\nChỉ tạo tối đa 3 actions khi thật sự hữu ích (để [] nếu chỉ là câu hỏi kiến thức/tư vấn), không bịa target_id. Luôn gợi ý 2-3 follow_ups ngắn gọn (<65 ký tự).",
             week_tasks.len(),
-            if today_summary.is_empty() { "(Trống)" } else { &today_summary },
-            if waiting_list.is_empty() {
-                "Không có".to_string()
+            if today_summary.is_empty() {
+                "(Trống)"
             } else {
-                waiting_list.join(", ")
+                &today_summary
             },
-            if ms_summary.is_empty() { "(Chưa có)" } else { &ms_summary },
-            recent_history
+            if ms_summary.is_empty() {
+                "(Chưa có)"
+            } else {
+                &ms_summary
+            },
+            if recent_history.is_empty() {
+                "(Bắt đầu hội thoại mới)"
+            } else {
+                &recent_history
+            }
         );
 
-        if let Some((resp, provider_label)) = self.try_call_llm("chat", user_prompt, false, None)? {
+        if let Some((resp, provider_label)) = self.try_call_llm("chat", user_prompt, true, None)? {
+            let (reply, actions, follow_ups) =
+                parse_brain_chat_reply(&resp.content, &valid_note_ids, &valid_meeting_ids);
             return Ok(AiChatReplyDto {
-                reply: resp.content.trim().to_string(),
+                reply,
+                actions,
+                follow_ups,
                 provider_used: provider_label,
                 used_fallback: false,
             });
         }
 
-        // Fallback offline ro rang cho nguoi dung biet
-        let fallback_reply = if active_mins > settings.daily_capacity_minutes {
-            format!(
-                "[Offline Heuristic] Tải hôm nay đang là {active_mins}/{}m (vượt ngưỡng). Hãy bảo vệ 3 việc MIT buổi sáng và dời việc P4 sang Để sau. (Vào Cài đặt → Kết nối AI để gắn Gemini / OpenAI / Ollama cho hội thoại thông minh hơn.)",
-                settings.daily_capacity_minutes
-            )
-        } else {
-            format!(
-                "[Offline Heuristic] Hôm nay còn {active_mins}/{}m ({done_week}/{} việc tuần đã xong). Lịch đang cân bằng tốt — hãy xử lý xong việc P1 đầu tiên trước 11:30. (Vào Cài đặt → Kết nối AI để dùng LLM thật.)",
-                settings.daily_capacity_minutes,
-                week_tasks.len()
-            )
-        };
+        // Fallback offline dua tren gio trong Timebox, 5 mang va so luong ghi chu/bien ban that
+        let next_slot_hint = free_slots
+            .first()
+            .map(|(s, e)| {
+                format!(
+                    "{}–{} ({}p)",
+                    format_min_hhmm(*s),
+                    format_min_hhmm(*e),
+                    e - s
+                )
+            })
+            .unwrap_or_else(|| "chưa còn khoảng trống >= 15p trong 08:00–22:00".to_string());
+        let fallback_reply = format!(
+            "**Tóm tắt nhanh (Chế độ Offline)**\n- Hôm nay bạn còn **{pending_today} việc** chưa xong ({done_today} đã hoàn thành); khung giờ trống tiếp theo: **{next_slot_hint}**.\n- Cân bằng tuần: {five_areas_str}\n- Đang có **{note_count} ghi chú** và **{mtg_count} biên bản họp** sẵn sàng làm ngữ cảnh.\n\n*Mẹo:* Vào **Cài đặt → Kết nối AI** để gắn Gemini / OpenAI / Ollama — khi đó Bộ não AI có thể diễn giải sâu, đọc chi tiết ghi chú/biên bản và tạo hành động 1-click.",
+            note_count = notes_ctx.len(),
+            mtg_count = meetings_ctx.len()
+        );
         Ok(AiChatReplyDto {
             reply: fallback_reply,
+            actions: Vec::new(),
+            follow_ups: vec![
+                "Hôm nay nên ưu tiên việc nào trước?".to_string(),
+                "Xem cân bằng 5 mảng tuần này".to_string(),
+            ],
             provider_used: "offline:heuristic".to_string(),
             used_fallback: true,
         })
@@ -1735,6 +1881,616 @@ pub fn format_timestamp_secs(total_secs: u64) -> String {
     }
 }
 
+// Cat chuoi theo so ky tu UTF-8 an toan de khong panic tren tieng Viet
+fn truncate_utf8(raw: &str, max_chars: usize) -> String {
+    let cleaned = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let total = cleaned.chars().count();
+    if total <= max_chars {
+        return cleaned;
+    }
+    let mut out: String = cleaned.chars().take(max_chars).collect();
+    out.push_str("...");
+    out
+}
+
+// Bo the HTML co ban khi ghi chu chi co truong html
+fn strip_basic_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                out.push(' ');
+            }
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+}
+
+fn format_min_hhmm(min: i32) -> String {
+    let clamped = min.clamp(0, 1440);
+    format!("{:02}:{:02}", clamped / 60, clamped % 60)
+}
+
+fn area_label(category: &str) -> &'static str {
+    match category {
+        "work" => "Công việc",
+        "finance" => "Tài chính",
+        "health" => "Sức khỏe",
+        "family" => "Gia đình",
+        _ => "Cá nhân",
+    }
+}
+
+fn format_task_timebox(t: &WorkItemDto) -> String {
+    match t.timebox_start_min {
+        Some(start) => {
+            let dur = t.estimate_minutes.unwrap_or(30).max(15);
+            format!(
+                "{}–{}",
+                format_min_hhmm(start),
+                format_min_hhmm(start + dur)
+            )
+        }
+        None => "Chưa xếp giờ".to_string(),
+    }
+}
+
+// Tinh cac khoang gio trong thuc te >= 15 phut trong khung [work_start, work_end]
+fn compute_free_timebox_slots(
+    tasks: &[WorkItemDto],
+    work_start: i32,
+    work_end: i32,
+) -> Vec<(i32, i32)> {
+    if work_end <= work_start {
+        return Vec::new();
+    }
+    let mut busy: Vec<(i32, i32)> = tasks
+        .iter()
+        .filter(|t| t.status != "done" && t.status != "archived")
+        .filter_map(|t| {
+            let start = t.timebox_start_min?;
+            let dur = t.estimate_minutes.unwrap_or(30).max(15);
+            let s = start.clamp(work_start, work_end);
+            let e = (start + dur).clamp(work_start, work_end);
+            (e > s).then_some((s, e))
+        })
+        .collect();
+    busy.sort_by_key(|(s, _)| *s);
+
+    let mut merged: Vec<(i32, i32)> = Vec::new();
+    for (s, e) in busy {
+        if let Some(last) = merged.last_mut() {
+            if s <= last.1 {
+                last.1 = last.1.max(e);
+                continue;
+            }
+        }
+        merged.push((s, e));
+    }
+
+    let mut free = Vec::new();
+    let mut cursor = work_start;
+    for (s, e) in merged {
+        if s - cursor >= 15 {
+            free.push((cursor, s));
+        }
+        cursor = cursor.max(e);
+    }
+    if work_end - cursor >= 15 {
+        free.push((cursor, work_end));
+    }
+    free
+}
+
+fn format_free_slots(slots: &[(i32, i32)]) -> String {
+    if slots.is_empty() {
+        return "Đã kín lịch 08:00–22:00".to_string();
+    }
+    slots
+        .iter()
+        .map(|(s, e)| {
+            format!(
+                "{}–{} ({}p)",
+                format_min_hhmm(*s),
+                format_min_hhmm(*e),
+                e - s
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn summarize_five_areas(week_tasks: &[WorkItemDto]) -> String {
+    const AREAS: [(&str, &str); 5] = [
+        ("work", "Công việc"),
+        ("finance", "Tài chính"),
+        ("health", "Sức khỏe"),
+        ("family", "Gia đình"),
+        ("personal", "Cá nhân"),
+    ];
+    let mut parts = Vec::with_capacity(5);
+    let mut empty_areas = Vec::new();
+    for (key, label) in AREAS {
+        let mut total = 0usize;
+        let mut done = 0usize;
+        for t in week_tasks {
+            if t.status == "archived" {
+                continue;
+            }
+            if t.category == key {
+                total += 1;
+                if t.status == "done" {
+                    done += 1;
+                }
+            }
+        }
+        if total == 0 {
+            empty_areas.push(label);
+        }
+        parts.push(format!("{label}: {done}/{total}"));
+    }
+    let base = parts.join(" | ");
+    if empty_areas.is_empty() {
+        base
+    } else {
+        format!(
+            "{base} (mảng chưa có việc tuần này: {})",
+            empty_areas.join(", ")
+        )
+    }
+}
+
+fn tokenize_query(query: &str) -> Vec<String> {
+    query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 2)
+        .take(12)
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn extract_relevant_notes(
+    extras_json: Option<&str>,
+    query: &str,
+    active_note_id: Option<&str>,
+) -> Vec<NoteContextItem> {
+    let Some(raw) = extras_json else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(notes_arr) = val.get("notes").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let tokens = tokenize_query(query);
+
+    let mut scored: Vec<(i32, usize, NoteContextItem)> = notes_arr
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, n)| {
+            let id = n.get("id")?.as_str()?.trim().to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let title = n
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Không tiêu đề")
+                .trim()
+                .to_string();
+            let kind = n
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("note")
+                .to_string();
+            let date = n
+                .get("date")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let body_raw = n
+                .get("body")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    n.get("html")
+                        .and_then(serde_json::Value::as_str)
+                        .map(strip_basic_html)
+                })
+                .unwrap_or_default();
+
+            let is_active = active_note_id.is_some_and(|aid| aid == id);
+            let title_lc = title.to_lowercase();
+            let body_lc = body_raw.to_lowercase();
+            let mut score = if is_active { 1000 } else { 0 };
+            for tok in &tokens {
+                if title_lc.contains(tok) {
+                    score += 10;
+                }
+                if body_lc.contains(tok) {
+                    score += 3;
+                }
+            }
+            let snippet_limit = if is_active { 900 } else { 220 };
+            Some((
+                score,
+                idx,
+                NoteContextItem {
+                    id,
+                    title,
+                    kind,
+                    date,
+                    snippet: truncate_utf8(&body_raw, snippet_limit),
+                    is_active,
+                },
+            ))
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(5)
+        .map(|(_, _, item)| item)
+        .collect()
+}
+
+fn extract_relevant_meetings(
+    meetings_json: Option<&str>,
+    query: &str,
+    active_meeting_id: Option<&str>,
+) -> Vec<MeetingContextItem> {
+    let Some(raw) = meetings_json else {
+        return Vec::new();
+    };
+    let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
+        return Vec::new();
+    };
+    let tokens = tokenize_query(query);
+
+    let mut scored: Vec<(i32, usize, MeetingContextItem)> = arr
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, m)| {
+            let id = m.get("id")?.as_str()?.trim().to_string();
+            if id.is_empty() {
+                return None;
+            }
+            let title = m
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Biên bản họp")
+                .trim()
+                .to_string();
+            let created_at = m
+                .get("created_at_iso")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let summary_raw = m
+                .get("note_summary")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let is_active = active_meeting_id.is_some_and(|aid| aid == id);
+
+            let max_decisions = if is_active { 5 } else { 2 };
+            let max_actions = if is_active { 6 } else { 3 };
+            let decisions: Vec<String> = m
+                .get("key_decisions")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .take(max_decisions)
+                        .map(|s| truncate_utf8(s, 140))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let actions: Vec<String> = m
+                .get("action_items")
+                .and_then(serde_json::Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .take(max_actions)
+                        .filter_map(|a| {
+                            let t = a.get("title")?.as_str()?.trim();
+                            if t.is_empty() {
+                                return None;
+                            }
+                            let owner = a
+                                .get("owner")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            let due = a
+                                .get("due_date")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            let mut line = truncate_utf8(t, 120);
+                            if !owner.is_empty() {
+                                line.push_str(&format!(" ({owner})"));
+                            }
+                            if !due.is_empty() {
+                                line.push_str(&format!(" [{due}]"));
+                            }
+                            Some(line)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let title_lc = title.to_lowercase();
+            let summary_lc = summary_raw.to_lowercase();
+            let mut score = if is_active { 1000 } else { 0 };
+            for tok in &tokens {
+                if title_lc.contains(tok) {
+                    score += 10;
+                }
+                if summary_lc.contains(tok) {
+                    score += 3;
+                }
+            }
+            let summary_limit = if is_active { 600 } else { 200 };
+            Some((
+                score,
+                idx,
+                MeetingContextItem {
+                    id,
+                    title,
+                    created_at,
+                    summary: truncate_utf8(summary_raw, summary_limit),
+                    decisions,
+                    actions,
+                    is_active,
+                },
+            ))
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored
+        .into_iter()
+        .take(5)
+        .map(|(_, _, item)| item)
+        .collect()
+}
+
+fn format_page_context(ctx: &AiPageContext) -> String {
+    let tab_label = match ctx.active_tab.as_str() {
+        "dashboard" => "Tổng quan",
+        "daily" => "Kế hoạch — Hôm nay",
+        "weekly" => "Kế hoạch — Tuần",
+        "calendar" => "Kế hoạch — Lịch",
+        "notes" => "Ghi chú",
+        "meetings" => "Họp & Bóc băng",
+        "converter" => "Đổi file",
+        _ => "Không rõ",
+    };
+    let mut parts = vec![format!("- Trang hiện tại: {tab_label}")];
+    if let Some(title) = ctx
+        .active_note_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let id = ctx.active_note_id.as_deref().unwrap_or("");
+        parts.push(format!("- Ghi chú đang mở: \"{title}\" (id={id})"));
+    }
+    if let Some(title) = ctx
+        .active_meeting_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let id = ctx.active_meeting_id.as_deref().unwrap_or("");
+        parts.push(format!("- Biên bản họp đang mở: \"{title}\" (id={id})"));
+    }
+    parts.join("\n")
+}
+
+fn format_notes_context(notes: &[NoteContextItem]) -> String {
+    if notes.is_empty() {
+        return "(Chưa có ghi chú)".to_string();
+    }
+    notes
+        .iter()
+        .map(|n| {
+            let tag = if n.is_active { " [ĐANG MỞ]" } else { "" };
+            let meta = if n.date.is_empty() {
+                n.kind.clone()
+            } else {
+                format!("{}, {}", n.kind, n.date)
+            };
+            format!(
+                "- id={}{tag} | \"{}\" ({meta}): {}",
+                n.id, n.title, n.snippet
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn format_meetings_context(meetings: &[MeetingContextItem]) -> String {
+    if meetings.is_empty() {
+        return "(Chưa có biên bản họp)".to_string();
+    }
+    meetings
+        .iter()
+        .map(|m| {
+            let tag = if m.is_active { " [ĐANG MỞ]" } else { "" };
+            let mut block = format!(
+                "- id={}{tag} | \"{}\" ({}): {}",
+                m.id, m.title, m.created_at, m.summary
+            );
+            if !m.decisions.is_empty() {
+                block.push_str(&format!("\n  Kết luận: {}", m.decisions.join("; ")));
+            }
+            if !m.actions.is_empty() {
+                block.push_str(&format!("\n  Đầu việc: {}", m.actions.join("; ")));
+            }
+            block
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_valid_iso_date(raw: &str) -> bool {
+    raw.len() == 10 && parse_iso_to_unix_days(raw).is_some()
+}
+
+fn parse_brain_chat_reply(
+    raw_content: &str,
+    valid_note_ids: &[String],
+    valid_meeting_ids: &[String],
+) -> (String, Vec<AiChatActionDto>, Vec<String>) {
+    const VALID_TABS: [&str; 7] = [
+        "dashboard",
+        "daily",
+        "weekly",
+        "calendar",
+        "notes",
+        "meetings",
+        "converter",
+    ];
+    const VALID_CATEGORIES: [&str; 5] = ["work", "finance", "health", "family", "personal"];
+    const VALID_PRIORITIES: [&str; 4] = ["P1", "P2", "P3", "P4"];
+
+    let cleaned = strip_code_fences(raw_content);
+    let Ok(parsed) = serde_json::from_str::<LlmBrainChatJson>(cleaned) else {
+        return (raw_content.trim().to_string(), Vec::new(), Vec::new());
+    };
+    let reply_md = parsed.reply_md.trim().to_string();
+    if reply_md.is_empty() {
+        return (raw_content.trim().to_string(), Vec::new(), Vec::new());
+    }
+
+    let mut actions = Vec::new();
+    for a in parsed.actions {
+        if actions.len() >= 3 {
+            break;
+        }
+        let kind = a.kind.trim().to_ascii_lowercase();
+        let label = a.label.trim().to_string();
+        if label.is_empty() {
+            continue;
+        }
+        match kind.as_str() {
+            "add_task" => {
+                let Some(title) = a
+                    .title
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let planned_date = a
+                    .planned_date
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| is_valid_iso_date(s));
+                let timebox_start_min = a.timebox_start_min.filter(|m| (0..=1410).contains(m));
+                let category = a
+                    .category
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| VALID_CATEGORIES.contains(&s.as_str()));
+                let priority = a
+                    .priority
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .filter(|s| VALID_PRIORITIES.contains(&s.as_str()));
+                actions.push(AiChatActionDto {
+                    kind,
+                    label,
+                    title: Some(title),
+                    planned_date,
+                    timebox_start_min,
+                    category,
+                    priority,
+                    target_id: None,
+                    target_tab: None,
+                });
+            }
+            "open_note" => {
+                let Some(target_id) = a
+                    .target_id
+                    .map(|s| s.trim().to_string())
+                    .filter(|id| valid_note_ids.iter().any(|v| v == id))
+                else {
+                    continue;
+                };
+                actions.push(AiChatActionDto {
+                    kind,
+                    label,
+                    title: a.title,
+                    planned_date: None,
+                    timebox_start_min: None,
+                    category: None,
+                    priority: None,
+                    target_id: Some(target_id),
+                    target_tab: None,
+                });
+            }
+            "open_meeting" => {
+                let Some(target_id) = a
+                    .target_id
+                    .map(|s| s.trim().to_string())
+                    .filter(|id| valid_meeting_ids.iter().any(|v| v == id))
+                else {
+                    continue;
+                };
+                actions.push(AiChatActionDto {
+                    kind,
+                    label,
+                    title: a.title,
+                    planned_date: None,
+                    timebox_start_min: None,
+                    category: None,
+                    priority: None,
+                    target_id: Some(target_id),
+                    target_tab: None,
+                });
+            }
+            "open_tab" => {
+                let Some(target_tab) = a
+                    .target_tab
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|t| VALID_TABS.contains(&t.as_str()))
+                else {
+                    continue;
+                };
+                actions.push(AiChatActionDto {
+                    kind,
+                    label,
+                    title: None,
+                    planned_date: None,
+                    timebox_start_min: None,
+                    category: None,
+                    priority: None,
+                    target_id: None,
+                    target_tab: Some(target_tab),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    let follow_ups: Vec<String> = parsed
+        .follow_ups
+        .into_iter()
+        .map(|q| q.trim().to_string())
+        .filter(|q| !q.is_empty())
+        .take(3)
+        .collect();
+
+    (reply_md, actions, follow_ups)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1789,5 +2545,120 @@ mod tests {
         assert_eq!(format_timestamp_secs(0), "00:00");
         assert_eq!(format_timestamp_secs(252), "04:12");
         assert_eq!(format_timestamp_secs(3665), "1:01:05");
+    }
+
+    fn sample_task(
+        id: &str,
+        category: &str,
+        status: &str,
+        start: Option<i32>,
+        est: i32,
+    ) -> WorkItemDto {
+        WorkItemDto {
+            id: id.to_string(),
+            milestone_id: None,
+            title: format!("Task {id}"),
+            description_md: String::new(),
+            status: status.to_string(),
+            category: category.to_string(),
+            classified_by: "manual".to_string(),
+            priority: "P2".to_string(),
+            quadrant: "schedule".to_string(),
+            is_mit: false,
+            estimate_minutes: Some(est),
+            planned_date: Some("2027-01-02".to_string()),
+            timebox_start_min: start,
+            waiting_for_person: None,
+            waiting_since_utc: None,
+            waiting_days: None,
+            tags: Vec::new(),
+            manual_override_mask: 0,
+            locked_fields: Vec::new(),
+            created_at_utc: 0,
+            updated_at_utc: 0,
+        }
+    }
+
+    #[test]
+    fn compute_free_timebox_slots_handles_empty_busy_and_overlaps() {
+        assert_eq!(
+            compute_free_timebox_slots(&[], 480, 1320),
+            vec![(480, 1320)]
+        );
+        let tasks = vec![
+            sample_task("1", "work", "todo", Some(540), 90), // 09:00-10:30
+            sample_task("2", "work", "todo", Some(600), 90), // 10:00-11:30 (overlap)
+            sample_task("3", "health", "done", Some(720), 60), // da xong -> bo qua
+            sample_task("4", "personal", "todo", Some(1260), 60), // 21:00-22:00
+        ];
+        assert_eq!(
+            compute_free_timebox_slots(&tasks, 480, 1320),
+            vec![(480, 540), (690, 1260)]
+        );
+    }
+
+    #[test]
+    fn summarize_five_areas_counts_all_categories_and_highlights_gap() {
+        let tasks = vec![
+            sample_task("1", "work", "done", None, 30),
+            sample_task("2", "work", "todo", None, 30),
+            sample_task("3", "health", "todo", None, 30),
+            sample_task("4", "family", "archived", None, 30),
+        ];
+        let summary = summarize_five_areas(&tasks);
+        assert!(summary.contains("Công việc: 1/2"));
+        assert!(summary.contains("Sức khỏe: 0/1"));
+        assert!(summary.contains("Tài chính"));
+        assert!(summary.contains("Gia đình"));
+        assert!(summary.contains("Cá nhân"));
+    }
+
+    #[test]
+    fn extract_relevant_notes_and_meetings_prioritize_active_and_keywords() {
+        let extras = r#"{"notes":[
+            {"id":"n-1","title":"Nhật ký","kind":"daily","date":"2027-01-02","body":"Hôm nay chạy bộ"},
+            {"id":"n-2","title":"Đồ án tốt nghiệp","kind":"note","date":"2027-01-01","body":"Báo cáo chương 2 tiếng Việt rất dài"}
+        ]}"#;
+        let notes = extract_relevant_notes(Some(extras), "đồ án chương", Some("n-1"));
+        assert_eq!(notes[0].id, "n-1");
+        assert!(notes[0].is_active);
+        assert_eq!(notes[1].id, "n-2");
+
+        let meetings = r#"[
+            {"id":"m-1","title":"Họp nội bộ","created_at_iso":"2027-01-01","note_summary":"Chốt lịch tuần","key_decisions":["Duyệt kế hoạch"],"action_items":[{"title":"Gửi email","owner":"Nam","due_date":"2027-01-03"}]},
+            {"id":"m-2","title":"Họp đồ án","created_at_iso":"2027-01-02","note_summary":"Sửa slide báo cáo","key_decisions":[],"action_items":[]}
+        ]"#;
+        let mtgs = extract_relevant_meetings(Some(meetings), "báo cáo slide", Some("m-1"));
+        assert_eq!(mtgs[0].id, "m-1");
+        assert_eq!(mtgs[1].id, "m-2");
+        assert_eq!(truncate_utf8("Xin chào tiếng Việt", 8), "Xin chào...");
+    }
+
+    #[test]
+    fn parse_brain_chat_reply_validates_ids_and_falls_back_to_markdown() {
+        let json = r#"```json
+        {
+          "reply_md": "Bạn có **60p** trống.",
+          "actions": [
+            {"kind":"add_task","label":"Thêm 14:00","title":"Đọc tài liệu","planned_date":"2027-01-02","timebox_start_min":840,"category":"work","priority":"P2"},
+            {"kind":"open_note","label":"Mở note thật","target_id":"n-1"},
+            {"kind":"open_note","label":"ID giả","target_id":"n-fake"}
+          ],
+          "follow_ups": ["Gợi ý 1?", "Gợi ý 2?"]
+        }
+        ```"#;
+        let (reply, actions, follow_ups) =
+            parse_brain_chat_reply(json, &["n-1".to_string()], &["m-1".to_string()]);
+        assert_eq!(reply, "Bạn có **60p** trống.");
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].kind, "add_task");
+        assert_eq!(actions[1].target_id.as_deref(), Some("n-1"));
+        assert_eq!(follow_ups.len(), 2);
+
+        let (plain_reply, plain_actions, plain_follow_ups) =
+            parse_brain_chat_reply("Đây là **Markdown thuần**.", &[], &[]);
+        assert_eq!(plain_reply, "Đây là **Markdown thuần**.");
+        assert!(plain_actions.is_empty());
+        assert!(plain_follow_ups.is_empty());
     }
 }

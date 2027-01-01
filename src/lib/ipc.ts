@@ -118,8 +118,11 @@ export const ipc = {
     invoke<WorkItemDto>("tasks_unlock_field", { id, field }),
   tasksSoftDelete: (id: string) => invoke<void>("tasks_soft_delete", { id }),
   tasksRestore: (id: string) => invoke<WorkItemDto>("tasks_restore", { id }),
-  tasksRolloverYesterday: (todayDate: string) =>
-    invoke<{ moved_count: number }>("tasks_rollover_yesterday", { todayDate }),
+  tasksRolloverYesterday: (todayDate: string, targetDate?: string) =>
+    invoke<{ moved_count: number }>("tasks_rollover_yesterday", {
+      todayDate,
+      targetDate: targetDate ?? null,
+    }),
 
   milestonesList: () => invoke<MilestoneDto[]>("milestones_list"),
   milestonesCreate: (request: {
@@ -172,8 +175,12 @@ export const ipc = {
     invoke<AiConfigDto>("ai_set_api_key", { provider, apiKey }),
   aiClearApiKey: (provider: string) => invoke<AiConfigDto>("ai_clear_api_key", { provider }),
   aiTestConnection: () => invoke<AiConnectionTestDto>("ai_test_connection"),
-  aiChat: (date: string, message: string, history: AiChatTurnDto[]) =>
-    invoke<AiChatReplyDto>("ai_chat", { date, message, history }),
+  aiChat: (
+    date: string,
+    message: string,
+    history: AiChatTurnDto[],
+    pageContext?: AiPageContextDto | null,
+  ) => invoke<AiChatReplyDto>("ai_chat", { date, message, history, pageContext }),
   aiRewriteNote: (rawText: string, mode: string) =>
     invoke<AiNoteRewriteDto>("ai_rewrite_note", { rawText, mode }),
   aiTranscribeAudio: (
@@ -229,6 +236,7 @@ export const ipc = {
   meetingGetStatus: () => invoke<MeetingRecordingStatusDto>("meeting_get_status"),
   meetingStartAppRecording: (args: {
     pid: number;
+    hwnd?: number;
     windowTitle: string;
     mode: "audio" | "video";
     includeMic: boolean;
@@ -292,7 +300,7 @@ export interface AiConfigDto {
   model: string;
   base_url: string;
   daily_token_limit: number;
-  persona_tone: "strict_mentor" | "gentle" | "concise";
+  persona_tone: "companion_mentor" | "strict_mentor" | "gentle" | "concise";
   user_profile_md: string;
   custom_rules: string[];
   has_api_key: boolean;
@@ -323,8 +331,30 @@ export interface AiChatTurnDto {
   text: string;
 }
 
+export interface AiPageContextDto {
+  active_tab: string;
+  active_note_id?: string | null;
+  active_note_title?: string | null;
+  active_meeting_id?: string | null;
+  active_meeting_title?: string | null;
+}
+
+export interface AiChatActionDto {
+  kind: "add_task" | "open_note" | "open_meeting" | "open_tab" | string;
+  label: string;
+  title?: string | null;
+  planned_date?: string | null;
+  timebox_start_min?: number | null;
+  category?: string | null;
+  priority?: string | null;
+  target_id?: string | null;
+  target_tab?: string | null;
+}
+
 export interface AiChatReplyDto {
   reply: string;
+  actions?: AiChatActionDto[];
+  follow_ups?: string[];
   provider_used: string;
   used_fallback: boolean;
 }
@@ -353,13 +383,6 @@ export interface AiMilestonePlanDto {
 
 export interface AiReclassifyResultDto {
   task: WorkItemDto;
-  provider_used: string;
-  used_fallback: boolean;
-}
-
-export interface AiTaskBreakdownDto {
-  parent_task_id: string;
-  created_tasks: WorkItemDto[];
   provider_used: string;
   used_fallback: boolean;
 }
@@ -458,6 +481,7 @@ export interface CreateLearningExampleRequest {
 
 export interface CapturableWindowDto {
   pid: number;
+  hwnd: number;
   process_name: string;
   title: string;
   app_kind: string;

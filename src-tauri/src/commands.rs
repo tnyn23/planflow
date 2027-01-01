@@ -6,8 +6,8 @@ use tauri_plugin_notification::NotificationExt;
 
 use planflow_ai_review_application::{
     AiAudioTranscribeDto, AiChatReplyDto, AiChatTurn, AiConnectionTestDto, AiLearningExampleDto,
-    AiMilestonePlanDto, AiNoteRewriteDto, AiReclassifyResultDto, AiReviewDto, AiTaskBreakdownDto,
-    AiTokenUsageDto, CreateLearningExampleRequest,
+    AiMilestonePlanDto, AiNoteRewriteDto, AiPageContext, AiReclassifyResultDto, AiReviewDto,
+    AiTaskBreakdownDto, AiTokenUsageDto, CreateLearningExampleRequest,
 };
 use planflow_building_blocks_domain::DomainError;
 use planflow_milestones_application::{
@@ -130,10 +130,11 @@ pub fn tasks_restore(state: State<'_, AppState>, id: String) -> CmdResult<WorkIt
 pub fn tasks_rollover_yesterday(
     state: State<'_, AppState>,
     today_date: String,
+    target_date: Option<String>,
 ) -> CmdResult<RolloverResultDto> {
     state
         .tasks
-        .rollover_yesterday(&today_date)
+        .rollover_yesterday(&today_date, target_date.as_deref())
         .map_err(ApiError::from)
 }
 
@@ -309,16 +310,19 @@ pub async fn ai_chat(
     date: String,
     message: String,
     history: Vec<AiChatTurn>,
+    page_context: Option<AiPageContext>,
 ) -> CmdResult<AiChatReplyDto> {
     let ai = Arc::clone(&state.ai_review);
-    tauri::async_runtime::spawn_blocking(move || ai.chat_with_context(&date, &message, history))
-        .await
-        .map_err(|err| ApiError {
-            code: "AI_TASK_JOIN".to_string(),
-            message: format!("AI worker error: {err}"),
-            kind: "unexpected".to_string(),
-        })?
-        .map_err(ApiError::from)
+    tauri::async_runtime::spawn_blocking(move || {
+        ai.chat_with_context(&date, &message, history, page_context)
+    })
+    .await
+    .map_err(|err| ApiError {
+        code: "AI_TASK_JOIN".to_string(),
+        message: format!("AI worker error: {err}"),
+        kind: "unexpected".to_string(),
+    })?
+    .map_err(ApiError::from)
 }
 
 #[tauri::command]
@@ -770,6 +774,7 @@ pub fn meeting_get_status(state: State<'_, AppState>) -> MeetingRecordingStatusD
 pub fn meeting_start_app_recording(
     state: State<'_, AppState>,
     pid: u32,
+    hwnd: Option<u64>,
     window_title: String,
     mode: String,
     include_mic: bool,
@@ -780,6 +785,7 @@ pub fn meeting_start_app_recording(
         state.meeting_manager.as_ref(),
         &state.meetings_dir,
         pid,
+        hwnd.unwrap_or(0),
         &window_title,
         &mode,
         include_mic,

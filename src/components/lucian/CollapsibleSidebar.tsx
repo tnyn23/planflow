@@ -31,6 +31,7 @@ export function CollapsibleSidebar() {
     activeTab,
     sidebarRail,
     sidebarOpenGroup,
+    meetingSubView,
     selectedDate,
     settings,
     dayTasks,
@@ -41,6 +42,7 @@ export function CollapsibleSidebar() {
     setActiveTab,
     setSidebarRail,
     setSidebarOpenGroup,
+    setMeetingSubView,
     setWeeklyWaitingOnly,
     setActiveNoteId,
     setSettingsOpen,
@@ -196,11 +198,38 @@ export function CollapsibleSidebar() {
       label: tr(settings.language, "nav.meetings"),
       icon: Microphone3,
       color: "#7c3aed",
-      subs: [],
       onParentClick: () => {
+        if (activeGroup === "meetings" && !sidebarRail) {
+          setSidebarOpenGroup(sidebarOpenGroup === "meetings" ? null : "meetings");
+          return;
+        }
         setActiveTab("meetings");
-        setSidebarOpenGroup(null);
+        if (!sidebarRail) setSidebarOpenGroup("meetings");
       },
+      subs: [
+        {
+          key: "meeting-record",
+          label: "Ghi phiên mới",
+          dot: "#c96442",
+          active: activeTab === "meetings" && meetingSubView === "record",
+          onClick: () => {
+            setActiveTab("meetings");
+            setMeetingSubView("record");
+            setSidebarOpenGroup("meetings");
+          },
+        },
+        {
+          key: "meeting-archive",
+          label: "Lưu trữ biên bản",
+          dot: "#7c3aed",
+          active: activeTab === "meetings" && meetingSubView === "archive",
+          onClick: () => {
+            setActiveTab("meetings");
+            setMeetingSubView("archive");
+            setSidebarOpenGroup("meetings");
+          },
+        },
+      ],
     },
     {
       id: "converter",

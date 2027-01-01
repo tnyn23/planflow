@@ -116,6 +116,7 @@ impl AiProviderKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiPersonaTone {
+    CompanionMentor,
     StrictMentor,
     Gentle,
     Concise,
@@ -124,6 +125,7 @@ pub enum AiPersonaTone {
 impl AiPersonaTone {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::CompanionMentor => "companion_mentor",
             Self::StrictMentor => "strict_mentor",
             Self::Gentle => "gentle",
             Self::Concise => "concise",
@@ -132,6 +134,7 @@ impl AiPersonaTone {
 
     pub fn parse(raw: &str) -> DomainResult<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
+            "companion_mentor" => Ok(Self::CompanionMentor),
             "strict_mentor" => Ok(Self::StrictMentor),
             "gentle" => Ok(Self::Gentle),
             "concise" => Ok(Self::Concise),
@@ -162,7 +165,7 @@ impl Default for AiConnectionConfig {
             model: AiProviderKind::Gemini.default_model().to_string(),
             base_url: AiProviderKind::Gemini.default_base_url().to_string(),
             daily_token_limit: DEFAULT_DAILY_TOKEN_LIMIT,
-            persona_tone: AiPersonaTone::StrictMentor,
+            persona_tone: AiPersonaTone::CompanionMentor,
             user_profile_md: String::new(),
             custom_rules: Vec::new(),
         }
@@ -266,4 +269,35 @@ pub trait SecretStore: Send + Sync {
     fn set_secret(&self, account: &str, secret: &str) -> DomainResult<()>;
     fn get_secret(&self, account: &str) -> DomainResult<Option<String>>;
     fn delete_secret(&self, account: &str) -> DomainResult<()>;
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persona_tone_defaults_to_companion_mentor_and_keeps_legacy_values() {
+        assert_eq!(
+            AiConnectionConfig::default().persona_tone,
+            AiPersonaTone::CompanionMentor
+        );
+        assert_eq!(
+            AiPersonaTone::parse("companion_mentor").unwrap(),
+            AiPersonaTone::CompanionMentor
+        );
+        assert_eq!(
+            AiPersonaTone::parse("strict_mentor").unwrap(),
+            AiPersonaTone::StrictMentor
+        );
+        assert_eq!(
+            AiPersonaTone::parse("gentle").unwrap(),
+            AiPersonaTone::Gentle
+        );
+        assert_eq!(
+            AiPersonaTone::parse("concise").unwrap(),
+            AiPersonaTone::Concise
+        );
+        assert!(AiPersonaTone::parse("unknown_tone").is_err());
+    }
 }

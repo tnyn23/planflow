@@ -17,9 +17,11 @@ import {
 } from "../lib/helpers";
 import { formatMinsToHHMM, type TimeboxPrefs } from "../lib/timebox";
 import {
+  AiChatActionDto,
   AiConfigDto,
   AiConnectionTestDto,
   AiLearningExampleDto,
+  AiPageContextDto,
   AiReviewDto,
   AiTokenUsageDto,
   AppSettingsDto,
@@ -38,6 +40,7 @@ import {
 
 export type ActiveTab = "dashboard" | "calendar" | "daily" | "weekly" | "notes" | "meetings" | "converter";
 export type SidebarGroupId = "dashboard" | "plan" | "notes" | "meetings" | "converter";
+export type MeetingSubView = "record" | "archive";
 export type SettingsTabId = "appearance" | "ai_connect" | "ai_train" | "data";
 
 export interface CalendarMarker {
@@ -106,6 +109,14 @@ export interface ToastItem {
   durationMs?: number;
 }
 
+export interface AiChatMessage {
+  role: "ai" | "user";
+  text: string;
+  actions?: AiChatActionDto[];
+  followUps?: string[];
+  appliedActionIndices?: number[];
+}
+
 export interface WorkspaceExtras {
   calMarkers: CalendarMarker[];
   notes: NoteItem[];
@@ -117,7 +128,7 @@ export interface WorkspaceExtras {
   xp: number;
   tokensUsed: number;
   radar: Record<string, number>;
-  aiChat: { role: "ai" | "user"; text: string }[];
+  aiChat: AiChatMessage[];
   timeboxPrefs?: TimeboxPrefs;
 }
 
@@ -213,12 +224,7 @@ function defaultExtras(today: string): WorkspaceExtras {
     xp: 420,
     tokensUsed: 1240,
     radar: { "Học tập": 86, "Sức khỏe": 76, "Thực tập": 78, "Tài chính": 74, "Gia đình": 84 },
-    aiChat: [
-      {
-        role: "ai",
-        text: "Chào bạn! Dữ liệu mẫu 10 ngày cho sinh viên năm 4 đã sẵn sàng. Bấm 'Đánh giá' hoặc hỏi mình bất cứ điều gì về lịch học, đồ án, thực tập nhé!",
-      },
-    ],
+    aiChat: [],
   };
 }
 
@@ -245,12 +251,7 @@ function emptyExtras(): WorkspaceExtras {
     xp: 0,
     tokensUsed: 0,
     radar: { "Công việc": 50, "Sức khỏe": 50, "Học hỏi": 50, "Tài chính": 50, "Gia đình": 50 },
-    aiChat: [
-      {
-        role: "ai",
-        text: "Chào bạn! Hãy bấm 'Đánh giá' hoặc hỏi nhanh để mình rà tải hôm nay.",
-      },
-    ],
+    aiChat: [],
   };
 }
 
@@ -327,10 +328,13 @@ interface PlanFlowState {
   activeTab: ActiveTab;
   sidebarRail: boolean;
   sidebarOpenGroup: SidebarGroupId | null;
+  meetingSubView: MeetingSubView;
   selectedDate: string;
   dailyCatFilter: "all" | "mit" | TaskCategory;
   weeklyWaitingOnly: boolean;
   activeNoteId: string;
+  activeMeetingId: string | null;
+  activeMeetingTitle: string | null;
   pinnedNoteId: string | null;
   noteAiOpen: boolean;
   noteAiMode: AiNoteMode;
@@ -366,10 +370,12 @@ interface PlanFlowState {
   setActiveTab: (tab: ActiveTab) => void;
   setSidebarRail: (rail: boolean) => void;
   setSidebarOpenGroup: (group: SidebarGroupId | null) => void;
+  setMeetingSubView: (view: MeetingSubView) => void;
   setSelectedDate: (date: string) => Promise<void>;
   setDailyCatFilter: (f: "all" | "mit" | TaskCategory) => void;
   setWeeklyWaitingOnly: (v: boolean) => void;
   setActiveNoteId: (id: string) => void;
+  setActiveMeetingContext: (id: string | null, title?: string | null) => void;
   togglePinNote: (id: string) => void;
   setNoteAiOpen: (v: boolean) => void;
   setNoteAiMode: (m: AiNoteMode) => void;
@@ -398,7 +404,7 @@ interface PlanFlowState {
   unlockTaskField: (id: string, field: string) => Promise<void>;
   reclassifyTask: (id: string) => Promise<void>;
   softDeleteTask: (id: string) => Promise<void>;
-  rolloverYesterday: () => Promise<void>;
+  rolloverYesterday: (targetDate?: string) => Promise<void>;
 
   loadTrashAndSnapshots: () => Promise<void>;
   restoreTrashTask: (id: string) => Promise<void>;
@@ -416,6 +422,12 @@ interface PlanFlowState {
   runAiReview: () => Promise<void>;
   applyAiSuggestion: (suggestionId: string) => Promise<void>;
   sendAiChat: (text: string) => Promise<void>;
+  clearAiChat: () => void;
+  executeAiChatAction: (
+    msgIndex: number,
+    actionIndex: number,
+    action: AiChatActionDto,
+  ) => Promise<void>;
 
   saveAiConfig: (patch: UpdateAiConfigRequest) => Promise<void>;
   saveAiApiKey: (provider: string, apiKey: string) => Promise<void>;
@@ -443,10 +455,13 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   activeTab: "dashboard",
   sidebarRail: false,
   sidebarOpenGroup: "plan",
+  meetingSubView: "record",
   selectedDate: initialToday,
   dailyCatFilter: "all",
   weeklyWaitingOnly: false,
   activeNoteId: "n-1",
+  activeMeetingId: null,
+  activeMeetingTitle: null,
   pinnedNoteId: null,
   noteAiOpen: true,
   noteAiMode: "paragraphs",
@@ -481,7 +496,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     model: "gemini-3.5-flash-lite",
     base_url: "https://generativelanguage.googleapis.com/v1beta",
     daily_token_limit: 50_000,
-    persona_tone: "strict_mentor",
+    persona_tone: "companion_mentor",
     user_profile_md: "",
     custom_rules: [],
     has_api_key: false,
@@ -514,6 +529,7 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
   setSidebarRail: (rail) => set({ sidebarRail: rail }),
   setSidebarOpenGroup: (group) => set({ sidebarOpenGroup: group }),
+  setMeetingSubView: (view) => set({ meetingSubView: view }),
   setSelectedDate: async (date) => {
     set({ selectedDate: date, errorBanner: null });
     await get().refreshAll();
@@ -521,6 +537,8 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   setDailyCatFilter: (f) => set({ dailyCatFilter: f }),
   setWeeklyWaitingOnly: (v) => set({ weeklyWaitingOnly: v }),
   setActiveNoteId: (id) => set({ activeNoteId: id }),
+  setActiveMeetingContext: (id, title = null) =>
+    set({ activeMeetingId: id, activeMeetingTitle: title }),
   togglePinNote: (id) => {
     const next = get().pinnedNoteId === id ? null : id;
     set({ pinnedNoteId: next });
@@ -969,17 +987,25 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
     }
   },
 
-  rolloverYesterday: async () => {
+  rolloverYesterday: async (targetDate) => {
+    const beforeDate = get().selectedDate;
+    const destDate = targetDate?.trim() || beforeDate;
+    const ddMmYyyy = destDate.split("-").reverse().join("/");
+    const destLabel =
+      destDate === formatLocalIsoDate(new Date())
+        ? `hôm nay (${ddMmYyyy})`
+        : `ngày ${ddMmYyyy}`;
+
     if (!isTauriRuntime()) {
       set({ yesterdayUnfinished: 0 });
-      get().pushToast("Đã dời việc chưa xong hôm qua sang hôm nay");
+      get().pushToast(`Đã dời việc chưa xong sang ${destLabel}`);
       return;
     }
     try {
-      const res = await ipc.tasksRolloverYesterday(get().selectedDate);
+      const res = await ipc.tasksRolloverYesterday(beforeDate, destDate);
       await get().refreshAll();
       playCrispPop(get().settings.sound_enabled);
-      get().pushToast(`Đã dời ${res.moved_count} việc sang hôm nay`);
+      get().pushToast(`Đã dời ${res.moved_count} việc sang ${destLabel}`);
     } catch (err) {
       set({ errorBanner: formatApiError(err) });
     }
@@ -1076,29 +1102,64 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
   sendAiChat: async (text) => {
     const q = text.trim();
     if (!q) return;
-    const history = get().extras.aiChat.slice(-8);
+    const state = get();
+    const history = state.extras.aiChat.slice(-8).map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+    const activeNote =
+      state.activeTab === "notes"
+        ? state.extras.notes.find((n) => n.id === state.activeNoteId) ?? null
+        : null;
+    const pageContext: AiPageContextDto = {
+      active_tab: state.activeTab,
+      active_note_id: activeNote?.id ?? null,
+      active_note_title: activeNote?.title ?? null,
+      active_meeting_id: state.activeTab === "meetings" ? state.activeMeetingId : null,
+      active_meeting_title: state.activeTab === "meetings" ? state.activeMeetingTitle : null,
+    };
+
     get().mutateExtras((p) => ({
       ...p,
       aiChat: [...p.aiChat, { role: "user", text: q }],
     }));
 
     if (!isTauriRuntime()) {
-      const mins = get().dayTasks.reduce((s, t) => s + (t.estimate_minutes ?? 30), 0);
-      const cap = get().settings.daily_capacity_minutes;
-      const reply = `[Offline Preview] Tải hiện tại ${mins}/${cap}m. Chạy trong ứng dụng Desktop Tauri để kết nối Gemini / OpenAI / Ollama thật.`;
+      const pending = get().dayTasks.filter(
+        (t) => t.status !== "done" && t.status !== "archived",
+      ).length;
+      const reply = `**Tóm tắt nhanh (xem thử trình duyệt)**\nHiện còn **${pending} việc** hôm nay và **${get().extras.notes.length} ghi chú**. Mở ứng dụng Desktop PlanFlow để kết nối Gemini / OpenAI / Ollama thật.`;
       get().mutateExtras((p) => ({
         ...p,
-        aiChat: [...p.aiChat, { role: "ai", text: reply }],
+        aiChat: [
+          ...p.aiChat,
+          {
+            role: "ai",
+            text: reply,
+            actions: [],
+            followUps: ["Tìm giờ trống hôm nay?", "Cân bằng 5 mảng tuần này?"],
+            appliedActionIndices: [],
+          },
+        ],
       }));
       return;
     }
 
     set({ aiChatLoading: true });
     try {
-      const res = await ipc.aiChat(get().selectedDate, q, history);
+      const res = await ipc.aiChat(get().selectedDate, q, history, pageContext);
       get().mutateExtras((p) => ({
         ...p,
-        aiChat: [...p.aiChat, { role: "ai", text: res.reply }],
+        aiChat: [
+          ...p.aiChat,
+          {
+            role: "ai",
+            text: res.reply,
+            actions: res.actions ?? [],
+            followUps: res.follow_ups ?? [],
+            appliedActionIndices: [],
+          },
+        ],
       }));
       await get().refreshAiMeta();
     } catch (err) {
@@ -1109,6 +1170,131 @@ export const usePlanFlowStore = create<PlanFlowState>((set, get) => ({
       }));
     } finally {
       set({ aiChatLoading: false });
+    }
+  },
+
+  clearAiChat: () => {
+    get().mutateExtras((p) => ({
+      ...p,
+      aiChat: [],
+    }));
+  },
+
+  executeAiChatAction: async (msgIndex, actionIndex, action) => {
+    const markApplied = () => {
+      get().mutateExtras((p) => ({
+        ...p,
+        aiChat: p.aiChat.map((m, i) =>
+          i === msgIndex
+            ? {
+                ...m,
+                appliedActionIndices: Array.from(
+                  new Set([...(m.appliedActionIndices ?? []), actionIndex]),
+                ),
+              }
+            : m,
+        ),
+      }));
+    };
+
+    if (action.kind === "open_note" && action.target_id) {
+      const exists = get().extras.notes.some((n) => n.id === action.target_id);
+      if (!exists) {
+        get().pushToast("Không tìm thấy ghi chú này trong kho.");
+        return;
+      }
+      set({ activeNoteId: action.target_id, activeTab: "notes", aiDockOpen: false });
+      markApplied();
+      return;
+    }
+
+    if (action.kind === "open_meeting" && action.target_id) {
+      set({
+        activeMeetingId: action.target_id,
+        activeMeetingTitle: action.title ?? null,
+        meetingSubView: "archive",
+        activeTab: "meetings",
+        aiDockOpen: false,
+      });
+      markApplied();
+      return;
+    }
+
+    if (action.kind === "open_tab" && action.target_tab) {
+      const allowedTabs: ActiveTab[] = [
+        "dashboard",
+        "calendar",
+        "daily",
+        "weekly",
+        "notes",
+        "meetings",
+        "converter",
+      ];
+      if (allowedTabs.includes(action.target_tab as ActiveTab)) {
+        set({ activeTab: action.target_tab as ActiveTab, aiDockOpen: false });
+        markApplied();
+      }
+      return;
+    }
+
+    if (action.kind === "add_task") {
+      const title = action.title?.trim();
+      if (!title) return;
+      const targetDate = action.planned_date?.trim() || get().selectedDate;
+      const desiredTime =
+        typeof action.timebox_start_min === "number" ? action.timebox_start_min : null;
+
+      if (!isTauriRuntime()) {
+        get().pushToast(`Đã mô phỏng thêm việc "${title}" (${targetDate})`);
+        markApplied();
+        return;
+      }
+
+      try {
+        const created = await ipc.tasksQuickCapture({
+          raw_input: title,
+          planned_date: targetDate,
+          default_quadrant: "schedule",
+          auto_classify: true,
+        });
+
+        let conflictNote = "";
+        const patch: ManualUpdateTaskRequest = { id: created.id };
+        if (action.category) patch.category = action.category;
+        if (action.priority) patch.priority = action.priority;
+        if (desiredTime !== null) {
+          const sameDayTasks =
+            targetDate === get().selectedDate
+              ? get().dayTasks
+              : get().weekTasks.filter((t) => t.planned_date === targetDate);
+          const conflict = findTimeboxConflict(
+            sameDayTasks,
+            targetDate,
+            desiredTime,
+            created.estimate_minutes ?? 30,
+            created.id,
+          );
+          if (conflict) {
+            conflictNote = ` (trùng giờ với "${conflict.title}", đã thêm vào danh sách chưa xếp giờ)`;
+          } else {
+            patch.timebox_start_min = desiredTime;
+          }
+        }
+        await ipc.tasksManualUpdate(patch);
+        await get().refreshAll();
+        markApplied();
+        playCrispPop(get().settings.sound_enabled);
+        const timeSuffix =
+          patch.timebox_start_min != null ? ` lúc ${formatMinsToHHMM(patch.timebox_start_min)}` : "";
+        get().pushToast(`Đã thêm "${title}" vào ${targetDate}${timeSuffix}${conflictNote}`, {
+          onUndo: async () => {
+            await ipc.tasksSoftDelete(created.id);
+            await get().refreshAll();
+          },
+        });
+      } catch (err) {
+        set({ errorBanner: formatApiError(err) });
+      }
     }
   },
 

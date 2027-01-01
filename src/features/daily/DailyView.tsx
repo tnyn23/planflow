@@ -33,6 +33,12 @@ import { TaskCard } from "./TaskCard";
 const START_HOURS = Array.from({ length: 23 }, (_, i) => i);
 const END_HOURS = Array.from({ length: 24 }, (_, i) => i + 1);
 
+function formatShortDdMm(iso: string): string {
+  const parts = iso.split("-");
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}`;
+}
+
 interface PointerDragState {
   task: WorkItemDto;
   startX: number;
@@ -65,6 +71,7 @@ export function DailyView() {
   const [quickInput, setQuickInput] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [rolloverOpen, setRolloverOpen] = useState(false);
+  const [rolloverTargetDate, setRolloverTargetDate] = useState(selectedDate);
   const [showTimeboxSettings, setShowTimeboxSettings] = useState(false);
   const [dragState, setDragState] = useState<PointerDragState | null>(null);
   const [pickSlotMins, setPickSlotMins] = useState<number | null>(null);
@@ -178,8 +185,15 @@ export function DailyView() {
   );
 
   const todayIso = formatLocalIsoDate(nowDate);
+  const tomorrowIso = formatLocalIsoDate(
+    new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1),
+  );
   const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
   const isToday = selectedDate === todayIso;
+
+  useEffect(() => {
+    setRolloverTargetDate(selectedDate);
+  }, [selectedDate]);
 
   const overdueTasks = useMemo(
     () =>
@@ -537,7 +551,10 @@ export function DailyView() {
                 aria-expanded={rolloverOpen}
                 onClick={() => {
                   setPickerOpen(false);
-                  setRolloverOpen((v) => !v);
+                  setRolloverOpen((v) => {
+                    if (!v) setRolloverTargetDate(selectedDate);
+                    return !v;
+                  });
                 }}
                 className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-bold transition-colors"
                 style={{
@@ -563,13 +580,13 @@ export function DailyView() {
                 <div
                   role="dialog"
                   aria-label="Việc tồn ngày trước"
-                  className="pf-popover-enter absolute right-0 top-10 z-40 w-[330px] max-w-[calc(100vw-32px)] rounded-xl p-3 shadow-xl"
+                  className="pf-popover-enter absolute left-0 top-10 z-40 w-[380px] max-w-[calc(100vw-48px)] rounded-xl p-3 shadow-xl"
                   style={{
                     backgroundColor: "var(--pf-card)",
                     border: "1.5px solid var(--pf-border)",
                   }}
                 >
-                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div className="mb-2 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-[12.5px] font-bold">Việc tồn ngày trước</div>
                       <div className="text-[11px]" style={{ color: "var(--pf-muted)" }}>
@@ -580,7 +597,7 @@ export function DailyView() {
                       type="button"
                       onClick={() => {
                         setRolloverOpen(false);
-                        void rolloverYesterday();
+                        void rolloverYesterday(rolloverTargetDate);
                       }}
                       className="shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold"
                       style={{
@@ -588,8 +605,73 @@ export function DailyView() {
                         color: "var(--pf-accent-fg)",
                       }}
                     >
-                      Dời tất cả
+                      Dời tất cả → {formatShortDdMm(rolloverTargetDate)}
                     </button>
+                  </div>
+
+                  {/* Thanh chon ngay dich de doi tung viec hoac doi tat ca */}
+                  <div
+                    className="mb-2.5 flex flex-col gap-1.5 rounded-lg p-2"
+                    style={{
+                      backgroundColor: "var(--pf-bg)",
+                      border: "1px solid var(--pf-border)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[11px] font-semibold"
+                        style={{ color: "var(--pf-muted)" }}
+                      >
+                        Dời sang ngày:
+                      </span>
+                      <input
+                        type="date"
+                        value={rolloverTargetDate}
+                        onChange={(e) => {
+                          if (e.target.value) setRolloverTargetDate(e.target.value);
+                        }}
+                        aria-label="Chọn ngày đích để dời việc tồn"
+                        className="pf-mono h-7 cursor-pointer rounded-md px-2 text-[11px] font-semibold outline-none"
+                        style={{
+                          backgroundColor: "var(--pf-card)",
+                          border: "1px solid var(--pf-border)",
+                          color: "var(--pf-text)",
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { label: "Hôm nay", iso: todayIso },
+                        { label: "Ngày mai", iso: tomorrowIso },
+                        ...(selectedDate !== todayIso && selectedDate !== tomorrowIso
+                          ? [
+                              {
+                                label: `Đang xem (${formatShortDdMm(selectedDate)})`,
+                                iso: selectedDate,
+                              },
+                            ]
+                          : []),
+                      ].map((opt) => {
+                        const active = rolloverTargetDate === opt.iso;
+                        return (
+                          <button
+                            key={opt.iso}
+                            type="button"
+                            onClick={() => setRolloverTargetDate(opt.iso)}
+                            className="cursor-pointer rounded-md px-2 py-0.5 text-[10.5px] font-bold transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--pf-accent-soft)"
+                                : "var(--pf-card)",
+                              border: `1px solid ${active ? "var(--pf-accent)" : "var(--pf-border)"}`,
+                              color: active ? "var(--pf-accent)" : "var(--pf-muted)",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {overdueTasks.length > 0 ? (
@@ -626,14 +708,15 @@ export function DailyView() {
                             </div>
                             <button
                               type="button"
+                              title={`Dời sang ${formatViDate(rolloverTargetDate)}`}
                               onClick={() =>
                                 void manualUpdateTask(
                                   {
                                     id: item.id,
-                                    planned_date: selectedDate,
+                                    planned_date: rolloverTargetDate,
                                     timebox_start_min: null,
                                   },
-                                  `Đã dời "${item.title}" sang ${formatViDate(selectedDate)}`,
+                                  `Đã dời "${item.title}" sang ${formatViDate(rolloverTargetDate)}`,
                                 )
                               }
                               className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-[11px] font-bold"

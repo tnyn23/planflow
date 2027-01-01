@@ -30,7 +30,7 @@ const fn default_token_limit() -> i64 {
 }
 
 fn default_tone() -> String {
-    AiPersonaTone::StrictMentor.as_str().to_string()
+    AiPersonaTone::CompanionMentor.as_str().to_string()
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -56,6 +56,8 @@ struct StoredAiConfig {
     daily_token_limit: i64,
     #[serde(default = "default_tone")]
     persona_tone: String,
+    #[serde(default)]
+    persona_v2_migrated: bool,
     #[serde(default)]
     user_profile_md: String,
     #[serde(default)]
@@ -150,15 +152,30 @@ impl SettingsRepository for SqliteSettingsRepository {
 
         match raw {
             Some(json) => {
-                let stored: StoredAiConfig = serde_json::from_str(&json).map_err(|err| {
+                let mut stored: StoredAiConfig = serde_json::from_str(&json).map_err(|err| {
                     DomainError::unexpected("DB_PARSE_AI_CONFIG", format!("Parse AI config: {err}"))
                 })?;
+                let mut tone = AiPersonaTone::parse(&stored.persona_tone)?;
+                // Tu dong chuyen 1 lan tu giong strict_mentor cu sang companion_mentor moi
+                if !stored.persona_v2_migrated {
+                    if tone == AiPersonaTone::StrictMentor {
+                        tone = AiPersonaTone::CompanionMentor;
+                    }
+                    stored.persona_tone = tone.as_str().to_string();
+                    stored.persona_v2_migrated = true;
+                    if let Ok(migrated_json) = serde_json::to_string(&stored) {
+                        let _ = conn.execute(
+                            "UPDATE app_settings SET value_json = ?1 WHERE key = ?2",
+                            params![migrated_json, AI_CONFIG_KEY],
+                        );
+                    }
+                }
                 Ok(AiConnectionConfig {
                     provider: AiProviderKind::parse(&stored.provider)?,
                     model: stored.model,
                     base_url: stored.base_url,
                     daily_token_limit: stored.daily_token_limit,
-                    persona_tone: AiPersonaTone::parse(&stored.persona_tone)?,
+                    persona_tone: tone,
                     user_profile_md: stored.user_profile_md,
                     custom_rules: stored.custom_rules,
                 })
@@ -175,6 +192,7 @@ impl SettingsRepository for SqliteSettingsRepository {
             base_url: config.base_url.clone(),
             daily_token_limit: config.daily_token_limit,
             persona_tone: config.persona_tone.as_str().to_string(),
+            persona_v2_migrated: true,
             user_profile_md: config.user_profile_md.clone(),
             custom_rules: config.custom_rules.clone(),
         };
@@ -330,7 +348,7 @@ mod tests {
             model: "gemini-2.5-flash".to_string(),
             base_url: "https://generativelanguage.googleapis.com/v1beta".to_string(),
             daily_token_limit: 40_000,
-            persona_tone: AiPersonaTone::StrictMentor,
+            persona_tone: AiPersonaTone::CompanionMentor,
             user_profile_md: "Quản lý vận hành, giờ vàng 08:30-11:30".to_string(),
             custom_rules: vec!["Việc của anh Minh luôn P1".to_string()],
         };
@@ -360,5 +378,30 @@ mod tests {
         );
         store.delete_secret("ai_key_gemini").unwrap();
         assert_eq!(store.get_secret("ai_key_gemini").unwrap(), None);
+    }
+
+    #[test]
+    fn sqlite_migrates_legacy_strict_mentor_once_and_respects_manual_choice() {
+        let db = SharedSqliteDb::open_in_memory().unwrap();
+        let legacy_json = r#"{"provider":"gemini","model":"gemini-3.5-flash-lite","base_url":"https://generativelanguage.googleapis.com/v1beta","daily_token_limit":71000,"persona_tone":"strict_mentor","user_profile_md":"","custom_rules":[]}"#;
+        {
+            let conn = db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO app_settings (key, value_json, updated_at_utc) VALUES (?1, ?2, ?3)",
+                params![AI_CONFIG_KEY, legacy_json, 1_000_i64],
+            )
+            .unwrap();
+        }
+
+        let repo = SqliteSettingsRepository::new(db);
+        let migrated = repo.load_ai_config().unwrap();
+        assert_eq!(migrated.persona_tone, AiPersonaTone::CompanionMentor);
+
+        // Neu nguoi dung chu dong doi lai StrictMentor thi lan doc sau phai giu nguyen
+        let mut manual = migrated;
+        manual.persona_tone = AiPersonaTone::StrictMentor;
+        repo.save_ai_config(&manual, 2_000).unwrap();
+        let reloaded = repo.load_ai_config().unwrap();
+        assert_eq!(reloaded.persona_tone, AiPersonaTone::StrictMentor);
     }
 }

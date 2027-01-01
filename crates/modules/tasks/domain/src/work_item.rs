@@ -556,6 +556,8 @@ impl WorkItem {
 
     pub fn rollover_to_date(&mut self, new_date: String, now_utc_ms: i64) {
         self.planned_date = Some(new_date);
+        // Xoa khung gio cu de tranh trung lich khi doi sang ngay khac
+        self.timebox_start_min = None;
         self.updated_at_utc = now_utc_ms;
     }
 

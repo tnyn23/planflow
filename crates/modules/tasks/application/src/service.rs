@@ -340,12 +340,36 @@ impl TasksModuleApi for TasksService {
         self.repository.purge_deleted_older_than(cutoff)
     }
 
-    fn rollover_yesterday(&self, today_date: &str) -> DomainResult<RolloverResultDto> {
+    fn rollover_yesterday(
+        &self,
+        before_date: &str,
+        target_date: Option<&str>,
+    ) -> DomainResult<RolloverResultDto> {
+        let dest_date = target_date
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(before_date);
+        let parts: Vec<&str> = dest_date.split('-').collect();
+        let is_valid_iso = dest_date.len() == 10
+            && parts.len() == 3
+            && parts[0].len() == 4
+            && parts[1].len() == 2
+            && parts[2].len() == 2
+            && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+            && parts[1].parse::<u32>().is_ok_and(|m| (1..=12).contains(&m))
+            && parts[2].parse::<u32>().is_ok_and(|d| (1..=31).contains(&d));
+        if !is_valid_iso {
+            return Err(DomainError::validation(
+                "TASK_INVALID_DATE",
+                format!("Invalid target date '{dest_date}'. Expected YYYY-MM-DD."),
+            ));
+        }
+
         let now = self.clock.now_utc_ms();
-        let unfinished = self.repository.list_unfinished_before_date(today_date)?;
+        let unfinished = self.repository.list_unfinished_before_date(before_date)?;
         let mut moved_count = 0;
         for mut item in unfinished {
-            item.rollover_to_date(today_date.to_string(), now);
+            item.rollover_to_date(dest_date.to_string(), now);
             self.repository.save(&item)?;
             moved_count += 1;
         }
@@ -662,5 +686,67 @@ mod tests {
         let remaining = svc_now.list_deleted().unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, recent_task.id);
+    }
+
+    #[test]
+    fn rollover_yesterday_moves_only_items_before_cutoff_to_custom_target_date() {
+        let repo = Arc::new(InMemoryRepo::new());
+        let svc = TasksService::new(
+            Arc::clone(&repo) as Arc<dyn TaskRepository>,
+            Arc::new(FixedClock::new(50_000)),
+            Arc::new(SeqIds(Mutex::new(0))),
+        );
+
+        let t1 = svc
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Viec cu ngay 1".to_string(),
+                planned_date: Some("2027-01-01".to_string()),
+                default_quadrant: None,
+                auto_classify: Some(false),
+            })
+            .unwrap();
+        svc.manual_update(ManualUpdateTaskRequest {
+            id: t1.id.clone(),
+            timebox_start_min: Some(Some(540)),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let t2 = svc
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Viec cu ngay 2".to_string(),
+                planned_date: Some("2027-01-02".to_string()),
+                default_quadrant: None,
+                auto_classify: Some(false),
+            })
+            .unwrap();
+
+        let t3 = svc
+            .quick_capture(QuickCaptureRequest {
+                raw_input: "Viec ngay dang xem".to_string(),
+                planned_date: Some("2027-01-03".to_string()),
+                default_quadrant: None,
+                auto_classify: Some(false),
+            })
+            .unwrap();
+
+        let res = svc
+            .rollover_yesterday("2027-01-03", Some("2027-01-05"))
+            .unwrap();
+        assert_eq!(res.moved_count, 2);
+
+        let dest_items = svc.list_by_day("2027-01-05").unwrap();
+        assert_eq!(dest_items.len(), 2);
+        let moved_t1 = dest_items.iter().find(|i| i.id == t1.id).unwrap();
+        assert_eq!(moved_t1.planned_date.as_deref(), Some("2027-01-05"));
+        assert_eq!(moved_t1.timebox_start_min, None);
+        assert!(dest_items.iter().any(|i| i.id == t2.id));
+
+        let day3_items = svc.list_by_day("2027-01-03").unwrap();
+        assert_eq!(day3_items.len(), 1);
+        assert_eq!(day3_items[0].id, t3.id);
+
+        let invalid = svc.rollover_yesterday("2027-01-03", Some("05/01/2027"));
+        assert!(invalid.is_err());
     }
 }

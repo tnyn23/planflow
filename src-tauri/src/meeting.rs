@@ -46,6 +46,7 @@ fn now_unix_secs() -> u64 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapturableWindowDto {
     pub pid: u32,
+    pub hwnd: u64,
     pub process_name: String,
     pub title: String,
     pub app_kind: String,
@@ -706,7 +707,7 @@ pub fn list_capturable_windows() -> DomainResult<Vec<CapturableWindowDto>> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let script = r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and $_.ProcessName -notmatch '^(planflow|explorer|TextInputHost|ApplicationFrameHost|SystemSettings|ShellExperienceHost|StartMenuExperienceHost|SearchHost|LockApp|Widgets|Taskmgr|PowerToys.*|HPAudio.*|RtkAudUService.*|SecurityHealth.*|NVDisplay.*|NVIDIA.*|WindowsTerminal|cmd|powershell|pwsh)$' -and $_.MainWindowTitle -notmatch '(?i)(taskbar|PowerToys|HP Audio Center|Settings)$' } | Select-Object Id, ProcessName, MainWindowTitle | ConvertTo-Json -Compress"#;
+        let script = r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Process | Where-Object { $_.MainWindowTitle -ne '' -and $_.ProcessName -notmatch '^(planflow|explorer|TextInputHost|ApplicationFrameHost|SystemSettings|ShellExperienceHost|StartMenuExperienceHost|SearchHost|LockApp|Widgets|Taskmgr|PowerToys.*|HPAudio.*|RtkAudUService.*|SecurityHealth.*|NVDisplay.*|NVIDIA.*|WindowsTerminal|cmd|powershell|pwsh)$' -and $_.MainWindowTitle -notmatch '(?i)(taskbar|PowerToys|HP Audio Center|Settings)$' } | Select-Object Id, @{N='Hwnd';E={[uint64]$_.MainWindowHandle.ToInt64()}}, ProcessName, MainWindowTitle | ConvertTo-Json -Compress"#;
         let out = Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .creation_flags(CREATE_NO_WINDOW)
@@ -734,6 +735,10 @@ pub fn list_capturable_windows() -> DomainResult<Vec<CapturableWindowDto>> {
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(0);
+            let hwnd = item
+                .get("Hwnd")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
             let process_name = item
                 .get("ProcessName")
                 .and_then(serde_json::Value::as_str)
@@ -752,6 +757,7 @@ pub fn list_capturable_windows() -> DomainResult<Vec<CapturableWindowDto>> {
             let app_kind = classify_window_app_kind(&process_name, &title);
             windows.push(CapturableWindowDto {
                 pid,
+                hwnd,
                 process_name,
                 title,
                 app_kind,
@@ -1291,7 +1297,7 @@ pub fn start_screen_recording(
             None
         };
         let video_path = if mode_clean == "video" {
-            Some(meetings_dir.join(format!("screen_{ts}_vid.mp4")))
+            Some(meetings_dir.join(format!("screen_{ts}_vid.mkv")))
         } else {
             None
         };
@@ -1404,11 +1410,51 @@ pub fn start_screen_recording(
     }
 }
 
+// Filter Windows.Graphics.Capture qua ffmpeg de quay cua so tang toc GPU (Edge/Chrome/TikTok/Discord/Zoom) khong bi den
+pub fn build_window_video_filter(hwnd: u64) -> String {
+    format!(
+        "gfxcapture=hwnd={hwnd}:max_framerate=15:width=-2:height=-2:display_border=0,hwdownload,format=bgra,format=yuv420p"
+    )
+}
+
+#[cfg(windows)]
+fn ffmpeg_supports_gfxcapture() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        new_ffmpeg_command()
+            .args(["-hide_banner", "-filters"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).contains("gfxcapture"))
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(windows)]
+fn resolve_window_hwnd(pid: u32) -> u64 {
+    use std::os::windows::process::CommandExt;
+    let script = format!(
+        "$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; if ($p) {{ [uint64]$p.MainWindowHandle.ToInt64() }} else {{ 0 }}"
+    );
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn start_app_recording(
     manager: &MeetingManager,
     meetings_dir: &Path,
     pid: u32,
+    hwnd: u64,
     window_title: &str,
     mode: &str,
     include_mic: bool,
@@ -1421,6 +1467,7 @@ pub fn start_app_recording(
             manager,
             meetings_dir,
             pid,
+            hwnd,
             window_title,
             mode,
             include_mic,
@@ -1462,7 +1509,7 @@ pub fn start_app_recording(
             None
         };
         let video_path = if mode_clean == "video" {
-            Some(meetings_dir.join(format!("app_{ts}_vid.mp4")))
+            Some(meetings_dir.join(format!("app_{ts}_vid.mkv")))
         } else {
             None
         };
@@ -1511,26 +1558,51 @@ pub fn start_app_recording(
         });
 
         let video_child = video_path.as_ref().and_then(|vp| {
-            let target = format!("title={}", window_title.trim());
-            new_ffmpeg_command()
-                .args([
+            let target_hwnd = if hwnd > 0 {
+                hwnd
+            } else {
+                resolve_window_hwnd(pid)
+            };
+            let mut cmd = new_ffmpeg_command();
+            if target_hwnd > 0 && ffmpeg_supports_gfxcapture() {
+                let filter = build_window_video_filter(target_hwnd);
+                cmd.args([
                     "-y",
                     "-f",
-                    "gdigrab",
-                    "-framerate",
-                    "8",
+                    "lavfi",
                     "-i",
-                    &target,
+                    &filter,
                     "-c:v",
                     "libx264",
                     "-preset",
                     "ultrafast",
                     "-crf",
-                    "28",
+                    "26",
+                ]);
+            } else {
+                // Du phong gdigrab neu ffmpeg cu khong co filter gfxcapture
+                let target = format!("title={}", window_title.trim());
+                cmd.args([
+                    "-y",
+                    "-f",
+                    "gdigrab",
+                    "-framerate",
+                    "12",
+                    "-i",
+                    &target,
+                    "-vf",
+                    "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "26",
                     "-pix_fmt",
                     "yuv420p",
-                ])
-                .arg(vp)
+                ]);
+            }
+            cmd.arg(vp)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -1653,7 +1725,17 @@ pub fn stop_app_recording(manager: &MeetingManager) -> DomainResult<MeetingStopR
                     .arg(vp)
                     .args(["-i"])
                     .arg(&merged_audio_path)
-                    .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "64k", "-shortest"])
+                    .args([
+                        "-c:v",
+                        "copy",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "64k",
+                        "-movflags",
+                        "+faststart",
+                        "-shortest",
+                    ])
                     .arg(&cap.final_path)
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -1668,8 +1750,19 @@ pub fn stop_app_recording(manager: &MeetingManager) -> DomainResult<MeetingStopR
                     merged_audio_path
                 }
             } else if vp.exists() {
-                // Truong hop quay toan man hinh chi hinh (tat ca loa va mic)
-                if fs::rename(vp, &cap.final_path).is_ok() {
+                // Remux MKV tam sang MP4 faststart cho truong hop quay video khong am thanh
+                let ok = new_ffmpeg_command()
+                    .args(["-y", "-i"])
+                    .arg(vp)
+                    .args(["-c:v", "copy", "-movflags", "+faststart"])
+                    .arg(&cap.final_path)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok && cap.final_path.exists() {
+                    let _ = fs::remove_file(vp);
                     cap.final_path.clone()
                 } else {
                     vp.clone()
@@ -2885,6 +2978,15 @@ mod tests {
         assert!(st_idle.extension_connected);
         assert!(!st_idle.extension_recording);
         assert_eq!(st_idle.audio_level, 0);
+    }
+
+    #[test]
+    fn build_window_video_filter_formats_gfxcapture_with_even_dimensions() {
+        let f = build_window_video_filter(460110);
+        assert_eq!(
+            f,
+            "gfxcapture=hwnd=460110:max_framerate=15:width=-2:height=-2:display_border=0,hwdownload,format=bgra,format=yuv420p"
+        );
     }
 
     #[test]
