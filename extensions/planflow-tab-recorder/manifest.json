@@ -14,7 +14,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "PlanFlow 1-Tab Recorder",
+    "default_title": "PlanFlow One Tab",
     "default_icon": {
       "32": "icons/icon32.png",
       "128": "icons/icon128.png"
