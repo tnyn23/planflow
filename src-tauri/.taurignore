@@ -1,0 +1,8 @@
+# Khong restart Rust dev khi chi thay doi frontend build hoac tai lieu
+../dist
+../target
+../docs
+../test-samples
+dist/
+target/
+*.md

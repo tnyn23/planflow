@@ -14,9 +14,15 @@ import {
 } from "../../components/icons/SolarIcons";
 import { AiSpinner, AiThinkingText } from "../../components/ui/AiLoadingBar";
 import {
+  findDuplicateTaskInDay,
+  findTimeboxConflict,
+  inferTaskDateWithNoteContext,
+  inferTimeboxStartFromText,
+} from "../../lib/dateParser";
+import { formatMinsToHHMM } from "../../lib/timebox";
+import {
   AiNoteMode,
   buildAiNoteSuggestion,
-  buildCompactPages,
   escapeHtml,
   extractUrlsFromText,
   formatFileSize,
@@ -36,6 +42,8 @@ import { formatLocalIsoDate, NoteItem, usePlanFlowStore } from "../../store/useP
 
 export function NotesView() {
   const {
+    selectedDate,
+    weekTasks,
     extras,
     aiConfig,
     activeNoteId,
@@ -67,13 +75,13 @@ export function NotesView() {
     };
 
   const [bcExpanded, setBcExpanded] = useState(false);
-  const [notesPage, setNotesPage] = useState(1);
-  const [noteListPage, setNoteListPage] = useState(1);
+  const [noteListOpen, setNoteListOpen] = useState(!noteAiOpen);
+  const [linksDrawerOpen, setLinksDrawerOpen] = useState(false);
+  const [visibleNoteLimit, setVisibleNoteLimit] = useState(40);
   const [noteSearch, setNoteSearch] = useState("");
   const [noteKindFilter, setNoteKindFilter] = useState<"all" | NoteKind>("all");
   const [noteMonthFilter, setNoteMonthFilter] = useState<string>("all");
   const [readScope, setReadScope] = useState<"current" | "all">("current");
-  const [bottomTab, setBottomTab] = useState<"notes" | "files" | "links">("notes");
   const [attachToCurrent, setAttachToCurrent] = useState(true);
   const [slashOpen, setSlashOpen] = useState(false);
   const [showAddRead, setShowAddRead] = useState(false);
@@ -86,6 +94,7 @@ export function NotesView() {
   const [aiThoughtKind, setAiThoughtKind] = useState<"rewrite" | "audio">("rewrite");
   const [aiProviderTag, setAiProviderTag] = useState<string>("");
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [addingExtractedKey, setAddingExtractedKey] = useState<string | null>(null);
 
   // Trang thai ghi am truc tiep
   const [recActive, setRecActive] = useState(false);
@@ -104,18 +113,28 @@ export function NotesView() {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const noteSearchRef = useRef<HTMLInputElement | null>(null);
 
-  // Lang nghe nut "Kho Ghi chu" tu Sidebar: chuyen dung tab, cuon muot va focus o tim kiem
+  // Lang nghe nut "Kho Ghi chu" tu Sidebar: mo cot danh sach va focus o tim kiem
   useEffect(() => {
     const onOpenLibrary = () => {
-      setBottomTab("notes");
+      setNoteListOpen(true);
       window.setTimeout(() => {
-        document.getElementById("sec-notes-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
         noteSearchRef.current?.focus({ preventScroll: true });
-      }, 40);
+      }, 60);
     };
     window.addEventListener("planflow:open-notes-library", onOpenLibrary);
     return () => window.removeEventListener("planflow:open-notes-library", onOpenLibrary);
   }, []);
+
+  // Dong Drawer Link hoac Lightbox bang phim Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (lightbox) setLightbox(null);
+      else if (linksDrawerOpen) setLinksDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox, linksDrawerOpen]);
 
   useEffect(() => {
     setHasAiThought(false);
@@ -240,6 +259,46 @@ export function NotesView() {
     setAiProviderTag("offline:heuristic");
     const localRes = buildAiNoteSuggestion(body, mode);
     updateActiveNote((n) => ({ ...n, aiDraftHtml: localRes.html, aiExtractedTasks: localRes.tasks }));
+  };
+
+  const handleAddExtractedTask = async (tk: string, idx: number, targetIso: string) => {
+    const targetNoteId = note.id;
+    const key = `${targetNoteId}:${idx}:${tk}`;
+    if (addingExtractedKey === key) return;
+    setAddingExtractedKey(key);
+    const restoreExtractedTask = () => {
+      mutateExtras((prev) => ({
+        ...prev,
+        notes: prev.notes.map((n) => {
+          if (n.id !== targetNoteId) return n;
+          const list = n.aiExtractedTasks ?? [];
+          if (list.includes(tk)) return n;
+          const next = [...list];
+          next.splice(Math.min(idx, next.length), 0, tk);
+          return { ...n, aiExtractedTasks: next };
+        }),
+      }));
+    };
+    try {
+      await quickCapture(tk, undefined, targetIso, restoreExtractedTask);
+      if (!usePlanFlowStore.getState().errorBanner) {
+        mutateExtras((prev) => ({
+          ...prev,
+          notes: prev.notes.map((n) =>
+            n.id === targetNoteId
+              ? {
+                  ...n,
+                  aiExtractedTasks: (n.aiExtractedTasks ?? []).filter(
+                    (item, i) => !(i === idx && item === tk),
+                  ),
+                }
+              : n,
+          ),
+        }));
+      }
+    } finally {
+      setAddingExtractedKey(null);
+    }
   };
 
   const execFmt = (cmd: string) => {
@@ -772,7 +831,7 @@ export function NotesView() {
       true,
     );
     setActiveNoteId(id);
-    setNoteListPage(1);
+    setVisibleNoteLimit(40);
   };
 
   const todayIso = formatLocalIsoDate(new Date());
@@ -805,13 +864,8 @@ export function NotesView() {
     });
   }, [enrichedNotes, noteSearch, noteKindFilter, noteMonthFilter]);
 
-  const notesPerPage = 6;
-  const totalNotePages = Math.max(1, Math.ceil(filteredNotes.length / notesPerPage));
-  const safeNotePage = Math.min(noteListPage, totalNotePages);
-  const pagedNotes = filteredNotes.slice(
-    (safeNotePage - 1) * notesPerPage,
-    safeNotePage * notesPerPage,
-  );
+  const visibleNotes = filteredNotes.slice(0, visibleNoteLimit);
+  const remainingNotes = Math.max(0, filteredNotes.length - visibleNotes.length);
 
   const groupLabelForDate = (iso: string): string => {
     if (iso === todayIso) return "Hôm nay";
@@ -856,7 +910,24 @@ export function NotesView() {
   );
 
   const mySheet = (
-    <div className={`pf-sticky-sheet pf-paper-${note.paper} flex min-w-0 flex-col`}>
+    <div
+      className={`pf-sticky-sheet pf-paper-${note.paper} flex min-w-0 flex-col`}
+      style={dragOver ? { outline: "2px dashed var(--pf-accent)", outlineOffset: "2px" } : undefined}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        handleGeneralFiles(e.dataTransfer.files);
+      }}
+    >
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
         style={{ backgroundColor: "var(--paper-head)", borderColor: "var(--paper-border)" }}
@@ -956,54 +1027,56 @@ export function NotesView() {
         </div>
       </div>
 
-      <input
-        value={note.title}
-        onChange={(e) => updateActiveNote((n) => ({ ...n, title: e.target.value }))}
-        placeholder="Tiêu đề ghi chú..."
-        className="w-full border-0 bg-transparent px-4 pt-3.5 text-[17px] font-bold outline-none"
-      />
+      <div key={note.id} className="pf-note-swap flex flex-col">
+        <input
+          value={note.title}
+          onChange={(e) => updateActiveNote((n) => ({ ...n, title: e.target.value }))}
+          placeholder="Tiêu đề ghi chú..."
+          className="w-full border-0 bg-transparent px-4 pt-3.5 text-[17px] font-bold outline-none"
+        />
 
-      {recActive && (
+        {recActive && (
+          <div
+            className="mx-4 mt-2 flex flex-col gap-1.5 rounded-xl p-2.5"
+            style={{
+              backgroundColor: "rgba(214,69,69,0.1)",
+              border: "1.5px solid rgba(214,69,69,0.4)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold" style={{ color: "var(--pf-danger)" }}>
+                Đang ghi âm & xuất lời tiếng Việt...{" "}
+                <span className="pf-mono">{formatRecTime(recSec)}</span>
+              </span>
+              <button
+                type="button"
+                onClick={toggleRecording}
+                className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold text-white"
+                style={{ backgroundColor: "var(--pf-danger)" }}
+              >
+                Dừng & AI xuất lời
+              </button>
+            </div>
+            <div className="text-xs italic">
+              {liveTranscript || "Hãy nói tự nhiên — hoặc chờ 1 giây để xem mẫu tự động chép lời..."}
+            </div>
+          </div>
+        )}
+
         <div
-          className="mx-4 mt-2 flex flex-col gap-1.5 rounded-xl p-2.5"
-          style={{
-            backgroundColor: "rgba(214,69,69,0.1)",
-            border: "1.5px solid rgba(214,69,69,0.4)",
+          ref={editorRef}
+          contentEditable
+          spellCheck={false}
+          suppressContentEditableWarning
+          data-placeholder="Viết ghi chú tự do, bấm Ghi âm / Tải ghi âm ở đáy để AI tự chép lời, hoặc Ctrl+V dán ảnh..."
+          onInput={(e) => {
+            const el = e.currentTarget;
+            updateActiveNote((n) => ({ ...n, html: el.innerHTML, body: el.innerText }));
           }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold" style={{ color: "var(--pf-danger)" }}>
-              Đang ghi âm & xuất lời tiếng Việt...{" "}
-              <span className="pf-mono">{formatRecTime(recSec)}</span>
-            </span>
-            <button
-              type="button"
-              onClick={toggleRecording}
-              className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold text-white"
-              style={{ backgroundColor: "var(--pf-danger)" }}
-            >
-              Dừng & AI xuất lời
-            </button>
-          </div>
-          <div className="text-xs italic">
-            {liveTranscript || "Hãy nói tự nhiên — hoặc chờ 1 giây để xem mẫu tự động chép lời..."}
-          </div>
-        </div>
-      )}
-
-      <div
-        ref={editorRef}
-        contentEditable
-        spellCheck={false}
-        suppressContentEditableWarning
-        data-placeholder="Viết ghi chú tự do, bấm Ghi âm / Tải ghi âm ở đáy để AI tự chép lời, hoặc Ctrl+V dán ảnh..."
-        onInput={(e) => {
-          const el = e.currentTarget;
-          updateActiveNote((n) => ({ ...n, html: el.innerHTML, body: el.innerText }));
-        }}
-        onPaste={handlePaste}
-        className="pf-sticky-editor pf-note-richtext min-h-[210px] px-4 py-3 text-sm leading-relaxed outline-none"
-      />
+          onPaste={handlePaste}
+          className="pf-sticky-editor pf-note-richtext min-h-[210px] px-4 py-3 text-sm leading-relaxed outline-none"
+        />
+      </div>
 
       {/* Danh sach file ghi am dinh kem + trinh phat audio */}
       {(note.recordings ?? []).length > 0 && (
@@ -1222,7 +1295,7 @@ export function NotesView() {
 
       {slashOpen && (
         <div
-          className="flex flex-wrap items-center gap-1.5 border-t px-3.5 py-2"
+          className="pf-popover-enter flex flex-wrap items-center gap-1.5 border-t px-3.5 py-2"
           style={{ borderColor: "var(--paper-border)", backgroundColor: "rgba(255,255,255,0.5)" }}
         >
           {[
@@ -1252,7 +1325,7 @@ export function NotesView() {
 
   const aiSheet = (
     <div
-      className="flex min-w-0 flex-col overflow-hidden rounded-2xl shadow-lg"
+      className="pf-sheet-enter flex min-w-0 flex-col overflow-hidden rounded-2xl shadow-lg"
       style={{
         backgroundColor: "var(--pf-card)",
         border: "1.5px solid rgba(139,92,246,0.35)",
@@ -1433,29 +1506,83 @@ export function NotesView() {
         className="pf-note-richtext min-h-[210px] px-4 py-3 text-sm leading-relaxed outline-none"
       />
 
-      {(note.aiExtractedTasks ?? []).length > 0 && (
-        <div
-          className="mx-3.5 mb-3 flex flex-col gap-1.5 rounded-xl border border-dashed p-2.5"
-          style={{ backgroundColor: "var(--pf-sidebar)", borderColor: "var(--pf-border)" }}
-        >
-          <div className="text-[11px] font-bold" style={{ color: "var(--pf-accent)" }}>
-            AI phát hiện {note.aiExtractedTasks?.length} đầu việc trong ghi chú:
-          </div>
-          {note.aiExtractedTasks?.map((tk, idx) => (
-            <div key={idx} className="flex items-center justify-between gap-2 text-xs">
-              <span className="truncate">{tk}</span>
-              <button
-                type="button"
-                onClick={() => void quickCapture(tk)}
-                className="flex-none cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-bold"
-                style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
-              >
-                + Thêm vào Hôm nay
-              </button>
+      {(note.aiExtractedTasks ?? []).length > 0 && (() => {
+        const todayIso = formatLocalIsoDate(new Date());
+        return (
+          <div
+            className="mx-3.5 mb-3 flex flex-col gap-1.5 rounded-xl border border-dashed p-2.5"
+            style={{ backgroundColor: "var(--pf-sidebar)", borderColor: "var(--pf-border)" }}
+          >
+            <div className="text-[11px] font-bold" style={{ color: "var(--pf-accent)" }}>
+              AI phát hiện {note.aiExtractedTasks?.length} đầu việc trong ghi chú:
             </div>
-          ))}
-        </div>
-      )}
+            {note.aiExtractedTasks?.map((tk, idx) => {
+              const inferred = inferTaskDateWithNoteContext(
+                tk,
+                note.body,
+                note.aiDraftHtml ?? "",
+                todayIso,
+                selectedDate,
+              );
+              const dup = findDuplicateTaskInDay(weekTasks, inferred.iso, tk);
+              const inferredTime = inferTimeboxStartFromText(tk);
+              const conflict =
+                !dup && inferredTime !== null
+                  ? findTimeboxConflict(weekTasks, inferred.iso, inferredTime, 45)
+                  : null;
+              const key = `${note.id}:${idx}:${tk}`;
+              const isAdding = addingExtractedKey === key;
+              const btnLabel = dup
+                ? `Đã có · ${inferred.label}`
+                : conflict
+                  ? `+ Chưa xếp giờ · ${inferred.label}`
+                  : inferredTime !== null
+                    ? `+ Thêm ${formatMinsToHHMM(inferredTime)} · ${inferred.label}`
+                    : `+ Thêm vào ${inferred.label}`;
+              return (
+                <div key={key} className="flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate">{tk}</span>
+                    <button
+                      type="button"
+                      disabled={isAdding || Boolean(dup)}
+                      onClick={() => void handleAddExtractedTask(tk, idx, inferred.iso)}
+                      className="flex-none cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-60"
+                      style={
+                        dup
+                          ? {
+                              backgroundColor: "var(--pf-card)",
+                              color: "var(--pf-muted)",
+                              border: "1px solid var(--pf-border)",
+                            }
+                          : conflict
+                            ? {
+                                backgroundColor: "color-mix(in srgb, var(--pf-danger) 12%, transparent)",
+                                color: "var(--pf-danger)",
+                                border: "1px solid color-mix(in srgb, var(--pf-danger) 40%, transparent)",
+                              }
+                            : { backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }
+                      }
+                    >
+                      {isAdding ? "Đang thêm..." : btnLabel}
+                    </button>
+                  </div>
+                  {conflict && conflict.timebox_start_min !== null && inferredTime !== null && (
+                    <div className="text-[10.5px] font-semibold" style={{ color: "var(--pf-danger)" }}>
+                      Trùng {formatMinsToHHMM(inferredTime)} với &ldquo;{conflict.title}&rdquo; (
+                      {formatMinsToHHMM(conflict.timebox_start_min)}–
+                      {formatMinsToHHMM(
+                        conflict.timebox_start_min + Math.max(15, conflict.estimate_minutes ?? 30),
+                      )}
+                      ) — sẽ lưu vào Chưa xếp giờ
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-t px-3.5 py-2.5"
@@ -1482,186 +1609,78 @@ export function NotesView() {
     </div>
   );
 
+  const linksSource =
+    readScope === "current"
+      ? currentNoteReadings
+      : extras.readingList.map((r, realIdx) => ({ r, realIdx }));
+
   return (
-    <div className="flex flex-col gap-4">
-      {/* Lucian #415 Folding Breadcrumb */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <nav
-          aria-label="Breadcrumb"
-          className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
-          style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+    <div
+      className={
+        noteListOpen
+          ? "grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[288px_minmax(0,1fr)]"
+          : "grid grid-cols-1"
+      }
+    >
+      {/* Cot danh sach Ghi chu ben trai (Kieu 1 Master-Detail) */}
+      {noteListOpen && (
+        <aside
+          id="sec-notes-list"
+          aria-label="Kho Ghi chú"
+          className="pf-card pf-note-swap flex flex-col gap-2.5 p-3 lg:sticky lg:top-[68px] lg:max-h-[calc(100vh-100px)]"
         >
-          <button
-            type="button"
-            onClick={() => setBcExpanded(false)}
-            className="cursor-pointer rounded px-1.5 py-0.5 font-semibold"
-            style={{ color: "var(--pf-muted)" }}
-          >
-            Trang chủ
-          </button>
-          {!bcExpanded ? (
-            <>
-              <span style={{ color: "var(--pf-muted)" }}>›</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold">
+              <DocumentText weight="BoldDuotone" size={15} color="#3f8f5f" />
+              Kho Ghi chú
+              <span
+                className="pf-mono rounded-full px-1.5 py-0.5 text-[10px]"
+                style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
+              >
+                {filteredNotes.length}
+              </span>
+            </span>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setBcExpanded(true)}
-                className="cursor-pointer rounded px-1.5 py-0.5 font-extrabold"
-                style={{ color: "var(--pf-muted)" }}
+                onClick={createNote}
+                className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold"
+                style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
               >
-                …
+                + Mới
               </button>
-            </>
-          ) : (
-            note.path.slice(1, 3).map((seg) => (
-              <span key={seg} className="inline-flex items-center gap-1">
-                <span style={{ color: "var(--pf-muted)" }}>›</span>
-                <span className="font-semibold" style={{ color: "var(--pf-muted)" }}>
-                  {seg}
-                </span>
-              </span>
-            ))
-          )}
-          <span style={{ color: "var(--pf-muted)" }}>›</span>
-          <span className="font-bold">{note.title}</span>
-        </nav>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => ensureDailyNoteToday(true)}
-            className="cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold"
-            style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-text)" }}
-          >
-            Nhật ký hôm nay
-          </button>
-          <button
-            type="button"
-            onClick={() => setNoteAiOpen(!noteAiOpen)}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold"
-            style={
-              noteAiOpen
-                ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                : { backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }
-            }
-          >
-            <MagicStick3
-              weight="BoldDuotone"
-              size={14}
-              color={noteAiOpen ? "#fff" : "#7c3aed"}
-            />
-            So sánh Bản gốc & AI gợi ý
-          </button>
-          <button
-            type="button"
-            onClick={createNote}
-            className="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold"
-            style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
-          >
-            + Ghi chú mới
-          </button>
-          <button
-            type="button"
-            onClick={deleteActiveNote}
-            title="Xóa ghi chú đang mở (có Hoàn tác)"
-            className="cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold"
-            style={{
-              backgroundColor: "color-mix(in srgb, var(--pf-danger) 12%, transparent)",
-              color: "var(--pf-danger)",
-            }}
-          >
-            Xóa
-          </button>
-        </div>
-      </div>
-
-      {/* Khu soan thao: luon hien 2 cot song song (Ban cua minh | Ban AI goi y) khi dang mo so sanh */}
-      <div
-        className={`grid gap-3.5 ${
-          noteAiOpen ? "grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-stretch" : "grid-cols-1"
-        }`}
-      >
-        {mySheet}
-        {noteAiOpen && aiSheet}
-      </div>
-
-      {/* Chi hien dai chip [[Backlinks]] khi thuc su co lien ket nguoc */}
-      {backlinks.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs">
-          <span className="font-bold" style={{ color: "var(--pf-muted)" }}>
-            Liên kết ngược:
-          </span>
-          {backlinks.map((b) => (
-            <button
-              key={b.id}
-              type="button"
-              onClick={() => setActiveNoteId(b.id)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
-              style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
-            >
-              <DocumentText weight="BoldDuotone" size={12} color="var(--pf-accent)" />
-              {b.title}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Gom gon 4 o cu thanh 1 khung duy nhat 3 tab: Kho Ghi chu / Tep & Ghi am / Link tham khao */}
-      <div id="sec-notes-list" className="pf-card flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            className="inline-flex flex-wrap rounded-xl p-1"
-            style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-          >
-            <button
-              type="button"
-              onClick={() => setBottomTab("notes")}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
-              style={
-                bottomTab === "notes"
-                  ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
-                  : { color: "var(--pf-muted)" }
-              }
-            >
-              <DocumentText weight="BoldDuotone" size={14} color={bottomTab === "notes" ? "#3f8f5f" : "currentColor"} />
-              Kho Ghi chú ({extras.notes.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setBottomTab("files")}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
-              style={
-                bottomTab === "files"
-                  ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
-                  : { color: "var(--pf-muted)" }
-              }
-            >
-              <Upload weight="BoldDuotone" size={14} color={bottomTab === "files" ? "var(--pf-accent)" : "currentColor"} />
-              Tệp & Ghi âm ({note.attachments.length + (note.recordings?.length ?? 0)})
-            </button>
-            <button
-              type="button"
-              onClick={() => setBottomTab("links")}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
-              style={
-                bottomTab === "links"
-                  ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
-                  : { color: "var(--pf-muted)" }
-              }
-            >
-              <BookBookmark weight="BoldDuotone" size={14} color={bottomTab === "links" ? "#4f93d2" : "currentColor"} />
-              Link tham khảo ({currentNoteReadings.length}/{extras.readingList.length})
-            </button>
+              <button
+                type="button"
+                onClick={() => setNoteListOpen(false)}
+                className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-semibold"
+                style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
+              >
+                Ẩn
+              </button>
+            </div>
           </div>
 
-          {bottomTab === "notes" && (
+          <input
+            ref={noteSearchRef}
+            value={noteSearch}
+            onChange={(e) => {
+              setNoteSearch(e.target.value);
+              setVisibleNoteLimit(40);
+            }}
+            placeholder="Tìm tiêu đề hoặc nội dung..."
+            className="w-full rounded-xl px-2.5 py-1.5 text-xs outline-none"
+            style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
+          />
+
+          <div className="flex items-center gap-1.5">
             <select
               value={noteMonthFilter}
               onChange={(e) => {
                 setNoteMonthFilter(e.target.value);
-                setNoteListPage(1);
+                setVisibleNoteLimit(40);
               }}
               aria-label="Lọc theo tháng"
-              className="pf-mono cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold outline-none"
+              className="pf-mono min-w-0 flex-1 cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-semibold outline-none"
               style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
             >
               <option value="all">Mọi thời gian</option>
@@ -1671,594 +1690,617 @@ export function NotesView() {
                 </option>
               ))}
             </select>
-          )}
+            {(noteSearch || noteKindFilter !== "all" || noteMonthFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNoteSearch("");
+                  setNoteKindFilter("all");
+                  setNoteMonthFilter("all");
+                  setVisibleNoteLimit(40);
+                }}
+                className="shrink-0 cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold"
+                style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
+              >
+                Xóa lọc
+              </button>
+            )}
+          </div>
 
-          {bottomTab === "links" && (
+          <div className="flex flex-wrap gap-1">
+            {(
+              [
+                { id: "all", label: "Tất cả" },
+                { id: "daily", label: "Nhật ký" },
+                { id: "meeting", label: "Họp" },
+                { id: "study", label: "Học tập" },
+                { id: "personal", label: "Cá nhân" },
+              ] as const
+            ).map((f) => {
+              const active = noteKindFilter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => {
+                    setNoteKindFilter(f.id);
+                    setVisibleNoteLimit(40);
+                  }}
+                  className="cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors"
+                  style={
+                    active
+                      ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
+                      : { backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }
+                  }
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
+            {visibleNotes.length > 0 ? (
+              (() => {
+                let lastGroup = "";
+                return visibleNotes.map(({ note: n, meta }) => {
+                  const pt = PAPER_THEMES.find((p) => p.id === n.paper) ?? PAPER_THEMES[0];
+                  const active = n.id === note.id;
+                  const grp = groupLabelForDate(meta.date);
+                  const showGrp = grp !== lastGroup;
+                  lastGroup = grp;
+                  const kMeta = NOTE_KIND_META[meta.kind];
+                  const words = n.body.trim().split(/\s+/).filter(Boolean).length;
+                  const snippet = n.body.trim() || "Chưa có nội dung...";
+                  return (
+                    <div key={n.id} className="flex flex-col gap-1">
+                      {showGrp && (
+                        <div
+                          className="px-1 pt-1 text-[10px] font-bold uppercase tracking-wider"
+                          style={{ color: "var(--pf-muted)" }}
+                        >
+                          {grp}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveNoteId(n.id)}
+                        className={`flex w-full cursor-pointer flex-col gap-1 rounded-xl px-2.5 py-2 text-left transition-all ${
+                          active ? `pf-paper-${n.paper}` : ""
+                        }`}
+                        style={{
+                          backgroundColor: active ? "var(--paper-bg)" : "var(--pf-sidebar)",
+                          border: active
+                            ? "1.5px solid var(--pf-accent)"
+                            : "1.5px solid transparent",
+                          boxShadow: active
+                            ? "0 0 0 2px color-mix(in srgb, var(--pf-accent) 12%, transparent)"
+                            : "none",
+                        }}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
+                            style={{ backgroundColor: pt.swatch }}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[12px] font-bold">
+                            {n.title}
+                          </span>
+                          {pinnedNoteId === n.id && (
+                            <span
+                              className="pf-mono shrink-0 rounded px-1 py-0.5 text-[9px] font-bold"
+                              style={{
+                                backgroundColor: "var(--pf-accent-soft)",
+                                color: "var(--pf-accent)",
+                              }}
+                            >
+                              Ghim
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className="m-0 line-clamp-2 text-[11px] leading-snug"
+                          style={{ color: "var(--pf-muted)" }}
+                        >
+                          {snippet}
+                        </p>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className="inline-flex w-fit items-center rounded-full px-1.5 py-0.5 text-[9.5px] font-bold leading-none"
+                            style={{
+                              backgroundColor: `color-mix(in srgb, ${kMeta.color} 14%, transparent)`,
+                              color: kMeta.color,
+                            }}
+                          >
+                            {kMeta.label}
+                          </span>
+                          <span className="pf-mono text-[9.8px]" style={{ color: "var(--pf-muted)" }}>
+                            {formatViDate(meta.date).slice(0, 5)} · {words} từ
+                          </span>
+                        </div>
+                      </button>
+                    </div>
+                  );
+                });
+              })()
+            ) : (
+              <div className="py-8 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
+                Không tìm thấy ghi chú phù hợp.
+              </div>
+            )}
+
+            {remainingNotes > 0 && (
+              <button
+                type="button"
+                onClick={() => setVisibleNoteLimit((prev) => prev + 40)}
+                className="mt-1 w-full cursor-pointer rounded-xl py-1.5 text-[11px] font-bold"
+                style={{
+                  backgroundColor: "var(--pf-sidebar)",
+                  border: "1px solid var(--pf-border)",
+                  color: "var(--pf-accent)",
+                }}
+              >
+                Xem thêm (+{remainingNotes})
+              </button>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Cot lam viec chinh ben phai */}
+      <div className="flex min-w-0 flex-col gap-3.5">
+        {/* Topbar + #415 Folding Breadcrumb */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setNoteListOpen((v) => !v)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition-colors"
+              style={
+                noteListOpen
+                  ? { backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }
+                  : { backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }
+              }
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                <path d="M9 4v16" />
+              </svg>
+              Danh sách ({extras.notes.length})
+            </button>
+
+            <nav
+              aria-label="Breadcrumb"
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs"
+              style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setBcExpanded(false)}
+                className="cursor-pointer rounded px-1.5 py-0.5 font-semibold"
+                style={{ color: "var(--pf-muted)" }}
+              >
+                Trang chủ
+              </button>
+              {!bcExpanded ? (
+                <>
+                  <span style={{ color: "var(--pf-muted)" }}>›</span>
+                  <button
+                    type="button"
+                    onClick={() => setBcExpanded(true)}
+                    className="cursor-pointer rounded px-1.5 py-0.5 font-extrabold"
+                    style={{ color: "var(--pf-muted)" }}
+                  >
+                    …
+                  </button>
+                </>
+              ) : (
+                note.path.slice(1, 3).map((seg) => (
+                  <span key={seg} className="inline-flex items-center gap-1">
+                    <span style={{ color: "var(--pf-muted)" }}>›</span>
+                    <span className="font-semibold" style={{ color: "var(--pf-muted)" }}>
+                      {seg}
+                    </span>
+                  </span>
+                ))
+              )}
+              <span style={{ color: "var(--pf-muted)" }}>›</span>
+              <span className="max-w-[200px] truncate font-bold">{note.title}</span>
+            </nav>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => ensureDailyNoteToday(true)}
+              className="cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold"
+              style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-text)" }}
+            >
+              Nhật ký hôm nay
+            </button>
+            <button
+              type="button"
+              onClick={() => setLinksDrawerOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold"
+              style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+            >
+              <BookBookmark weight="BoldDuotone" size={14} color="#4f93d2" />
+              Link ({currentNoteReadings.length}/{extras.readingList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !noteAiOpen;
+                setNoteAiOpen(next);
+                if (next) setNoteListOpen(false);
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold"
+              style={
+                noteAiOpen
+                  ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
+                  : { backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }
+              }
+            >
+              <MagicStick3
+                weight="BoldDuotone"
+                size={14}
+                color={noteAiOpen ? "#fff" : "#7c3aed"}
+              />
+              So sánh AI 2 cột
+            </button>
+            <button
+              type="button"
+              onClick={createNote}
+              className="cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold"
+              style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
+            >
+              + Ghi chú mới
+            </button>
+            <button
+              type="button"
+              onClick={deleteActiveNote}
+              title="Xóa ghi chú đang mở (có Hoàn tác)"
+              className="cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-bold"
+              style={{
+                backgroundColor: "color-mix(in srgb, var(--pf-danger) 12%, transparent)",
+                color: "var(--pf-danger)",
+              }}
+            >
+              Xóa
+            </button>
+          </div>
+        </div>
+
+        {/* Khu soan thao: 2 cot song song (items-start de khong bi keo dai theo nhau) */}
+        <div
+          className={`grid gap-3.5 ${
+            noteAiOpen ? "grid-cols-1 items-start xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : "grid-cols-1"
+          }`}
+        >
+          {mySheet}
+          {noteAiOpen && aiSheet}
+        </div>
+
+        {/* Chi hien dai chip [[Backlinks]] khi thuc su co lien ket nguoc */}
+        {backlinks.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 px-1 text-xs">
+            <span className="font-bold" style={{ color: "var(--pf-muted)" }}>
+              Liên kết ngược:
+            </span>
+            {backlinks.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setActiveNoteId(b.id)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
+                style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
+              >
+                <DocumentText weight="BoldDuotone" size={12} color="var(--pf-accent)" />
+                {b.title}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* GPU Slide-Over Drawer cho Link tham khao */}
+      <div
+        className={`pf-drawer-backdrop ${linksDrawerOpen ? "is-open" : ""}`}
+        onClick={() => setLinksDrawerOpen(false)}
+      />
+      <aside
+        aria-label="Link tham khảo"
+        aria-hidden={!linksDrawerOpen}
+        className={`pf-drawer-panel flex w-[420px] max-w-[94vw] flex-col gap-3 p-4 ${
+          linksDrawerOpen ? "is-open" : ""
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-sm font-bold">
+            <BookBookmark weight="BoldDuotone" size={16} color="#4f93d2" />
+            Link tham khảo ({extras.readingList.length})
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 setAttachToCurrent(true);
                 setShowAddRead((v) => !v);
               }}
-              className="cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-bold"
+              className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold"
               style={{ backgroundColor: "var(--pf-accent-soft)", color: "var(--pf-accent)" }}
             >
-              {showAddRead ? "Đóng" : "+ Thêm tài liệu"}
+              {showAddRead ? "Đóng form" : "+ Thêm"}
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setLinksDrawerOpen(false)}
+              className="cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+              style={{ backgroundColor: "var(--pf-sidebar)" }}
+            >
+              Đóng
+            </button>
+          </div>
         </div>
 
-        {/* TAB 1: KHO GHI CHU */}
-        {bottomTab === "notes" && (
-          <div className="flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={noteSearchRef}
-                value={noteSearch}
-                onChange={(e) => {
-                  setNoteSearch(e.target.value);
-                  setNoteListPage(1);
-                }}
-                placeholder="Tìm tiêu đề hoặc nội dung ghi chú..."
-                className="min-w-[200px] flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
-                style={{ backgroundColor: "var(--pf-bg)", border: "1px solid var(--pf-border)" }}
-              />
-              {(noteSearch || noteKindFilter !== "all" || noteMonthFilter !== "all") && (
+        <div
+          className="grid grid-cols-2 gap-1 rounded-xl p-1"
+          style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
+        >
+          <button
+            type="button"
+            onClick={() => setReadScope("current")}
+            className="cursor-pointer rounded-lg py-1 text-[11px] font-bold"
+            style={
+              readScope === "current"
+                ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
+                : { color: "var(--pf-muted)" }
+            }
+          >
+            Của ghi chú này ({currentNoteReadings.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setReadScope("all")}
+            className="cursor-pointer rounded-lg py-1 text-[11px] font-bold"
+            style={
+              readScope === "all"
+                ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
+                : { color: "var(--pf-muted)" }
+            }
+          >
+            Toàn kho ({extras.readingList.length})
+          </button>
+        </div>
+
+        {detectedUrls.length > 0 && (
+          <div
+            className="flex flex-col gap-1 rounded-xl px-2.5 py-2 text-[11px]"
+            style={{
+              backgroundColor: "color-mix(in srgb, var(--pf-p3) 12%, var(--pf-bg))",
+              border: "1px dashed var(--pf-p3)",
+            }}
+          >
+            <span className="font-bold" style={{ color: "var(--pf-p3)" }}>
+              Phát hiện {detectedUrls.length} link trong ghi chú đang mở:
+            </span>
+            {detectedUrls.slice(0, 2).map((u) => (
+              <div key={u} className="flex items-center justify-between gap-2">
+                <span className="pf-mono min-w-0 truncate">{u}</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setNoteSearch("");
-                    setNoteKindFilter("all");
-                    setNoteMonthFilter("all");
-                    setNoteListPage(1);
-                  }}
-                  className="flex-none cursor-pointer rounded-xl px-2.5 py-1 text-[11px] font-bold"
-                  style={{ backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }}
+                  onClick={() =>
+                    mutateExtras(
+                      (p) => ({
+                        ...p,
+                        readingList: [
+                          {
+                            title: u.replace(/^https?:\/\//i, "").slice(0, 48),
+                            url: u,
+                            status: "Chưa đọc",
+                            noteId: note.id,
+                          },
+                          ...p.readingList,
+                        ],
+                      }),
+                      "Đã lưu link vào tài liệu của ghi chú này",
+                      true,
+                    )
+                  }
+                  className="flex-none cursor-pointer rounded-md px-2 py-0.5 font-bold text-white"
+                  style={{ backgroundColor: "var(--pf-p3)" }}
                 >
-                  Xóa lọc
+                  + Lưu
                 </button>
-              )}
-              <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    { id: "all", label: "Tất cả" },
-                    ...(Object.keys(NOTE_KIND_META) as NoteKind[]).map((k) => ({
-                      id: k,
-                      label: NOTE_KIND_META[k].label,
-                    })),
-                  ] as const
-                ).map((f) => {
-                  const active = noteKindFilter === f.id;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => {
-                        setNoteKindFilter(f.id);
-                        setNoteListPage(1);
-                      }}
-                      className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold"
-                      style={
-                        active
-                          ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                          : { backgroundColor: "var(--pf-sidebar)", color: "var(--pf-muted)" }
-                      }
-                    >
-                      {f.label}
-                    </button>
-                  );
-                })}
               </div>
-            </div>
-
-            {pagedNotes.length > 0 ? (
-              <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
-                {pagedNotes.map(({ note: n, meta }) => {
-                  const pt = PAPER_THEMES.find((p) => p.id === n.paper) ?? PAPER_THEMES[0];
-                  const active = n.id === note.id;
-                  const grp = groupLabelForDate(meta.date);
-                  const kMeta = NOTE_KIND_META[meta.kind];
-                  const words = n.body.trim().split(/\s+/).filter(Boolean).length;
-                  return (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveNoteId(n.id);
-                        setNotesPage(1);
-                      }}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors"
-                      style={
-                        active
-                          ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                          : { backgroundColor: "var(--pf-sidebar)" }
-                      }
-                    >
-                      <span className="flex min-w-0 flex-1 items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 flex-none rounded-full border border-black/20"
-                          style={{ backgroundColor: pt.swatch }}
-                        />
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate font-semibold">{n.title}</span>
-                          <span
-                            className="pf-mono text-[10px]"
-                            style={{ color: active ? "rgba(255,255,255,0.85)" : "var(--pf-muted)" }}
-                          >
-                            {grp} • {kMeta.label} • {formatViDate(meta.date).slice(0, 5)} • {words} từ
-                          </span>
-                        </span>
-                      </span>
-                      {pinnedNoteId === n.id && (
-                        <span className="pf-mono flex-none text-[10px] font-bold">Ghim</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="py-6 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
-                Không tìm thấy ghi chú phù hợp với bộ lọc.
-              </div>
-            )}
-
-            {totalNotePages > 1 && (
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <span className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
-                  {(safeNotePage - 1) * notesPerPage + 1}–
-                  {Math.min(safeNotePage * notesPerPage, filteredNotes.length)} / {filteredNotes.length}
-                </span>
-                <nav
-                  aria-label="Phân trang ghi chú"
-                  className="inline-flex items-center gap-1 rounded-xl p-1"
-                  style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-                >
-                  <button
-                    type="button"
-                    disabled={safeNotePage === 1}
-                    onClick={() => setNoteListPage((p) => Math.max(1, p - 1))}
-                    className="h-6 w-6 cursor-pointer rounded-lg text-xs font-bold disabled:opacity-30"
-                  >
-                    ‹
-                  </button>
-                  {buildCompactPages(safeNotePage, totalNotePages).map((pg, idx) =>
-                    pg === "..." ? (
-                      <span key={`e-${idx}`} className="px-1 text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                        …
-                      </span>
-                    ) : (
-                      <button
-                        key={pg}
-                        type="button"
-                        onClick={() => setNoteListPage(pg)}
-                        className="pf-mono h-6 min-w-6 cursor-pointer rounded-lg px-1 text-[11px] font-bold"
-                        style={
-                          safeNotePage === pg
-                            ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                            : { color: "var(--pf-muted)" }
-                        }
-                      >
-                        {pg}
-                      </button>
-                    ),
-                  )}
-                  <button
-                    type="button"
-                    disabled={safeNotePage >= totalNotePages}
-                    onClick={() => setNoteListPage((p) => Math.min(totalNotePages, p + 1))}
-                    className="h-6 w-6 cursor-pointer rounded-lg text-xs font-bold disabled:opacity-30"
-                  >
-                    ›
-                  </button>
-                </nav>
-              </div>
-            )}
+            ))}
           </div>
         )}
 
-        {/* TAB 2: TEP & GHI AM */}
-        {bottomTab === "files" && (
-          <div className="flex flex-col gap-3">
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => fileInputRef.current?.click()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                handleGeneralFiles(e.dataTransfer.files);
-              }}
-              className="flex min-h-[80px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-3 text-center transition-colors"
-              style={{
-                borderColor: dragOver ? "var(--pf-accent)" : "var(--pf-border)",
-                backgroundColor: dragOver ? "var(--pf-accent-soft)" : "var(--pf-bg)",
-              }}
-            >
-              <Upload weight="BoldDuotone" size={20} color="var(--pf-accent)" />
-              <b className="text-xs">
-                Kéo thả ghi âm (.mp3, .wav, .m4a), Word (.docx), Excel (.xlsx) hoặc ảnh vào đây
-              </b>
-              <span className="text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                AI tự chép lời ghi âm &amp; đọc tóm tắt .docx/.xlsx • Hỗ trợ Ctrl+V dán ảnh
-              </span>
+        {showAddRead && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!readTitle.trim()) return;
+              mutateExtras(
+                (p) => ({
+                  ...p,
+                  readingList: [
+                    {
+                      title: readTitle.trim(),
+                      url: readUrl.trim() || "ghi-chu-ca-nhan",
+                      status: "Chưa đọc",
+                      noteId: attachToCurrent ? note.id : null,
+                    },
+                    ...p.readingList,
+                  ],
+                }),
+                attachToCurrent
+                  ? `Đã gắn tài liệu vào "${note.title}"`
+                  : "Đã lưu vào kho tài liệu chung",
+                true,
+              );
+              setReadTitle("");
+              setReadUrl("");
+              setShowAddRead(false);
+            }}
+            className="pf-popover-enter flex flex-col gap-1.5 rounded-xl p-2.5"
+            style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
+          >
+            <input
+              required
+              value={readTitle}
+              onChange={(e) => setReadTitle(e.target.value)}
+              placeholder="Tên tài liệu / slide / bài báo..."
+              className="rounded-lg px-2.5 py-1.5 text-xs outline-none"
+              style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+            />
+            <div className="flex gap-1.5">
+              <input
+                value={readUrl}
+                onChange={(e) => setReadUrl(e.target.value)}
+                placeholder="Link hoặc nguồn (tùy chọn)..."
+                className="min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
+              />
+              <button
+                type="submit"
+                className="cursor-pointer rounded-lg px-3 py-1 text-[11px] font-bold"
+                style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
+              >
+                Lưu
+              </button>
             </div>
-
-            {(note.attachments.length > 0 || (note.recordings?.length ?? 0) > 0) ? (
-              <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
-                {note.attachments.map((att, idx) => (
-                  <button
-                    key={`${att.name}-${idx}`}
-                    type="button"
-                    onClick={() => setLightbox({ name: att.name, dataUrl: att.dataUrl })}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs"
-                    style={{ backgroundColor: "var(--pf-sidebar)" }}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 flex-none rounded-full"
-                        style={{ backgroundColor: att.color }}
-                      />
-                      <span className="truncate font-semibold">{att.name}</span>
-                    </span>
-                    <span className="pf-mono flex-none text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
-                      {att.size}
-                    </span>
-                  </button>
-                ))}
-                {(note.recordings ?? []).map((rec, idx) => (
-                  <div
-                    key={`${rec.name}-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
-                    style={{ backgroundColor: "var(--pf-sidebar)" }}
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Microphone3 weight="BoldDuotone" size={14} color="#7c3aed" />
-                      <span className="truncate font-semibold">{rec.name}</span>
-                    </span>
-                    <span className="pf-mono flex-none text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
-                      {rec.duration}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="py-3 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
-                Chưa có tệp hoặc ghi âm nào gắn vào "{note.title}".
-              </div>
-            )}
-          </div>
+            <label
+              className="flex cursor-pointer items-center gap-1.5 text-[11px]"
+              style={{ color: "var(--pf-muted)" }}
+            >
+              <input
+                type="checkbox"
+                checked={attachToCurrent}
+                onChange={(e) => setAttachToCurrent(e.target.checked)}
+              />
+              Gắn riêng cho ghi chú đang mở (<b className="truncate">{note.title}</b>)
+            </label>
+          </form>
         )}
 
-        {/* TAB 3: LINK THAM KHAO */}
-        {bottomTab === "links" && (
-          <div className="flex flex-col gap-2.5">
-            <div
-              className="grid max-w-[340px] grid-cols-2 gap-1 rounded-xl p-1"
-              style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setReadScope("current");
-                  setNotesPage(1);
-                }}
-                className="cursor-pointer rounded-lg py-1 text-[11px] font-bold"
-                style={
-                  readScope === "current"
-                    ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
-                    : { color: "var(--pf-muted)" }
-                }
-              >
-                Của ghi chú này ({currentNoteReadings.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setReadScope("all");
-                  setNotesPage(1);
-                }}
-                className="cursor-pointer rounded-lg py-1 text-[11px] font-bold"
-                style={
-                  readScope === "all"
-                    ? { backgroundColor: "var(--pf-card)", color: "var(--pf-accent)" }
-                    : { color: "var(--pf-muted)" }
-                }
-              >
-                Toàn kho ({extras.readingList.length})
-              </button>
-            </div>
-
-            {detectedUrls.length > 0 && (
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+          {linksSource.map(({ r, realIdx }) => {
+            const ownerNote = r.noteId
+              ? extras.notes.find((n) => n.id === r.noteId)
+              : undefined;
+            return (
               <div
-                className="flex flex-col gap-1 rounded-xl px-2.5 py-2 text-[11px]"
+                key={`${r.title}-${realIdx}`}
+                className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
                 style={{
-                  backgroundColor: "color-mix(in srgb, var(--pf-p3) 12%, var(--pf-bg))",
-                  border: "1px dashed var(--pf-p3)",
+                  backgroundColor: "var(--pf-sidebar)",
+                  border: "1px solid var(--pf-border)",
                 }}
               >
-                <span className="font-bold" style={{ color: "var(--pf-p3)" }}>
-                  Phát hiện {detectedUrls.length} link trong ghi chú đang mở:
-                </span>
-                {detectedUrls.slice(0, 2).map((u) => (
-                  <div key={u} className="flex items-center justify-between gap-2">
-                    <span className="pf-mono min-w-0 truncate">{u}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        mutateExtras(
-                          (p) => ({
-                            ...p,
-                            readingList: [
-                              { title: u.replace(/^https?:\/\//i, "").slice(0, 48), url: u, status: "Chưa đọc", noteId: note.id },
-                              ...p.readingList,
-                            ],
-                          }),
-                          "Đã lưu link vào tài liệu của ghi chú này",
-                          true,
-                        )
-                      }
-                      className="flex-none cursor-pointer rounded-md px-2 py-0.5 font-bold text-white"
-                      style={{ backgroundColor: "var(--pf-p3)" }}
-                    >
-                      + Lưu
-                    </button>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-bold">{r.title}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {r.url && /\S+\.\S+/.test(r.url) && !/\s/.test(r.url) ? (
+                      <a
+                        href={/^https?:\/\//i.test(r.url) ? r.url : `https://${r.url}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openUrlExternally(r.url).catch((err) =>
+                            pushToast(formatApiError(err)),
+                          );
+                        }}
+                        className="pf-mono truncate text-[10.5px] underline-offset-2 hover:underline"
+                        style={{ color: "var(--pf-accent)" }}
+                      >
+                        {r.url}
+                      </a>
+                    ) : (
+                      <span className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
+                        {r.url}
+                      </span>
+                    )}
+                    {readScope === "all" && ownerNote && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveNoteId(ownerNote.id);
+                          setReadScope("current");
+                          setLinksDrawerOpen(false);
+                        }}
+                        className="max-w-[140px] cursor-pointer truncate rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{ backgroundColor: "var(--pf-card)", color: "var(--pf-muted)" }}
+                        title={`Thuộc ghi chú: ${ownerNote.title}`}
+                      >
+                        {ownerNote.title}
+                      </button>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
-
-            {showAddRead && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!readTitle.trim()) return;
-                  mutateExtras(
-                    (p) => ({
-                      ...p,
-                      readingList: [
-                        {
-                          title: readTitle.trim(),
-                          url: readUrl.trim() || "ghi-chu-ca-nhan",
-                          status: "Chưa đọc",
-                          noteId: attachToCurrent ? note.id : null,
-                        },
-                        ...p.readingList,
-                      ],
-                    }),
-                    attachToCurrent
-                      ? `Đã gắn tài liệu vào "${note.title}"`
-                      : "Đã lưu vào kho tài liệu chung",
-                    true,
-                  );
-                  setReadTitle("");
-                  setReadUrl("");
-                  setShowAddRead(false);
-                  setNotesPage(1);
-                }}
-                className="flex flex-col gap-1.5 rounded-xl p-2.5"
-                style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-              >
-                <input
-                  required
-                  value={readTitle}
-                  onChange={(e) => setReadTitle(e.target.value)}
-                  placeholder="Tên tài liệu / slide / bài báo..."
-                  className="rounded-lg px-2.5 py-1 text-xs outline-none"
-                  style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
-                />
-                <div className="flex gap-1.5">
-                  <input
-                    value={readUrl}
-                    onChange={(e) => setReadUrl(e.target.value)}
-                    placeholder="Link hoặc nguồn (tùy chọn)..."
-                    className="min-w-0 flex-1 rounded-lg px-2.5 py-1 text-xs outline-none"
-                    style={{ backgroundColor: "var(--pf-card)", border: "1px solid var(--pf-border)" }}
-                  />
+                </div>
+                <div className="flex flex-none items-center gap-1">
                   <button
-                    type="submit"
-                    className="cursor-pointer rounded-lg px-3 py-1 text-[11px] font-bold"
-                    style={{ backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }}
+                    type="button"
+                    onClick={() => {
+                      const ord: ("Chưa đọc" | "Đang đọc" | "Đã đọc")[] = [
+                        "Chưa đọc",
+                        "Đang đọc",
+                        "Đã đọc",
+                      ];
+                      const nextStatus = ord[(ord.indexOf(r.status) + 1) % 3];
+                      mutateExtras((p) => ({
+                        ...p,
+                        readingList: p.readingList.map((item, idx) =>
+                          idx === realIdx ? { ...item, status: nextStatus } : item,
+                        ),
+                      }));
+                    }}
+                    className="cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold"
+                    style={{ backgroundColor: "var(--pf-card)" }}
                   >
-                    Lưu
+                    {r.status}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Xóa ${r.title}`}
+                    onClick={() =>
+                      mutateExtras(
+                        (p) => ({
+                          ...p,
+                          readingList: p.readingList.filter((_, idx) => idx !== realIdx),
+                        }),
+                        "Đã xóa tài liệu",
+                        true,
+                      )
+                    }
+                    className="cursor-pointer rounded px-1.5 py-0.5 text-xs font-bold opacity-60 hover:opacity-100"
+                  >
+                    ×
                   </button>
                 </div>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                  <input
-                    type="checkbox"
-                    checked={attachToCurrent}
-                    onChange={(e) => setAttachToCurrent(e.target.checked)}
-                  />
-                  Gắn riêng cho ghi chú đang mở (<b className="truncate">{note.title}</b>)
-                </label>
-              </form>
-            )}
-
-            {(() => {
-              const source =
-                readScope === "current"
-                  ? currentNoteReadings
-                  : extras.readingList.map((r, realIdx) => ({ r, realIdx }));
-              const perPage = 4;
-              const totalPages = Math.max(1, Math.ceil(source.length / perPage));
-              const safePage = Math.min(notesPage, totalPages);
-              const start = (safePage - 1) * perPage;
-              const slice = source.slice(start, start + perPage);
-              return (
-                <>
-                  {slice.map(({ r, realIdx }) => {
-                    const ownerNote = r.noteId
-                      ? extras.notes.find((n) => n.id === r.noteId)
-                      : undefined;
-                    return (
-                      <div
-                        key={`${r.title}-${realIdx}`}
-                        className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
-                        style={{ backgroundColor: "var(--pf-sidebar)" }}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate font-bold">{r.title}</div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {r.url && /\S+\.\S+/.test(r.url) && !/\s/.test(r.url) ? (
-                              <a
-                                href={/^https?:\/\//i.test(r.url) ? r.url : `https://${r.url}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  void openUrlExternally(r.url).catch((err) =>
-                                    pushToast(formatApiError(err)),
-                                  );
-                                }}
-                                className="pf-mono truncate text-[10.5px] underline-offset-2 hover:underline"
-                                style={{ color: "var(--pf-accent)" }}
-                              >
-                                {r.url}
-                              </a>
-                            ) : (
-                              <span className="pf-mono text-[10.5px]" style={{ color: "var(--pf-muted)" }}>
-                                {r.url}
-                              </span>
-                            )}
-                            {readScope === "all" && ownerNote && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveNoteId(ownerNote.id);
-                                  setReadScope("current");
-                                }}
-                                className="max-w-[140px] cursor-pointer truncate rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                                style={{ backgroundColor: "var(--pf-card)", color: "var(--pf-muted)" }}
-                                title={`Thuộc ghi chú: ${ownerNote.title}`}
-                              >
-                                {ownerNote.title}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex flex-none items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const ord: ("Chưa đọc" | "Đang đọc" | "Đã đọc")[] = [
-                                "Chưa đọc",
-                                "Đang đọc",
-                                "Đã đọc",
-                              ];
-                              const nextStatus = ord[(ord.indexOf(r.status) + 1) % 3];
-                              mutateExtras((p) => ({
-                                ...p,
-                                readingList: p.readingList.map((item, idx) =>
-                                  idx === realIdx ? { ...item, status: nextStatus } : item,
-                                ),
-                              }));
-                            }}
-                            className="cursor-pointer rounded-lg px-2 py-1 text-[11px] font-bold"
-                            style={{ backgroundColor: "var(--pf-card)" }}
-                          >
-                            {r.status}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Xóa ${r.title}`}
-                            onClick={() =>
-                              mutateExtras(
-                                (p) => ({
-                                  ...p,
-                                  readingList: p.readingList.filter((_, idx) => idx !== realIdx),
-                                }),
-                                "Đã xóa tài liệu",
-                                true,
-                              )
-                            }
-                            className="cursor-pointer rounded px-1.5 py-0.5 text-xs font-bold opacity-60 hover:opacity-100"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {slice.length === 0 && (
-                    <div className="py-5 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
-                      {readScope === "current"
-                        ? `Chưa có tài liệu riêng cho "${note.title}". Bấm + Thêm tài liệu hoặc chuyển sang Toàn kho.`
-                        : "Kho tài liệu đang trống."}
-                    </div>
-                  )}
-
-                  {totalPages > 1 && (
-                    <div className="mt-1 flex justify-center">
-                      <nav
-                        aria-label="Phân trang tài liệu"
-                        className="inline-flex items-center gap-1 rounded-xl p-1"
-                        style={{ backgroundColor: "var(--pf-sidebar)", border: "1px solid var(--pf-border)" }}
-                      >
-                        <button
-                          type="button"
-                          disabled={safePage === 1}
-                          onClick={() => setNotesPage((p) => Math.max(1, p - 1))}
-                          className="h-7 w-7 cursor-pointer rounded-lg text-xs font-bold disabled:opacity-30"
-                        >
-                          ‹
-                        </button>
-                        {buildCompactPages(safePage, totalPages).map((pg, idx) =>
-                          pg === "..." ? (
-                            <span key={`re-${idx}`} className="px-1 text-[11px]" style={{ color: "var(--pf-muted)" }}>
-                              …
-                            </span>
-                          ) : (
-                            <button
-                              key={pg}
-                              type="button"
-                              onClick={() => setNotesPage(pg)}
-                              className="pf-mono h-7 min-w-7 cursor-pointer rounded-lg px-1 text-xs font-bold"
-                              style={
-                                safePage === pg
-                                  ? { backgroundColor: "var(--pf-accent)", color: "var(--pf-accent-fg)" }
-                                  : { color: "var(--pf-muted)" }
-                              }
-                            >
-                              {pg}
-                            </button>
-                          ),
-                        )}
-                        <button
-                          type="button"
-                          disabled={safePage >= totalPages}
-                          onClick={() => setNotesPage((p) => Math.min(totalPages, p + 1))}
-                          className="h-7 w-7 cursor-pointer rounded-lg text-xs font-bold disabled:opacity-30"
-                        >
-                          ›
-                        </button>
-                      </nav>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        )}
-      </div>
+              </div>
+            );
+          })}
+          {linksSource.length === 0 && (
+            <div className="py-8 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
+              {readScope === "current"
+                ? `Chưa có tài liệu riêng cho "${note.title}". Bấm + Thêm hoặc chuyển sang Toàn kho.`
+                : "Kho tài liệu đang trống."}
+            </div>
+          )}
+        </div>
+      </aside>
 
       {/* Lightbox xem truoc tep/anh AT1 */}
       {lightbox && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          className="pf-modal-backdrop fixed inset-0 z-60 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
           onClick={() => setLightbox(null)}
         >
           <div
-            className="flex w-[560px] max-w-[95vw] flex-col gap-3 rounded-2xl p-4 shadow-2xl"
+            className="pf-modal-enter flex w-[560px] max-w-[95vw] flex-col gap-3 rounded-2xl p-4 shadow-2xl"
             style={{ backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }}
             onClick={(e) => e.stopPropagation()}
           >

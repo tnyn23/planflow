@@ -159,6 +159,31 @@ body,
 
 html {
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pf-border) transparent;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--pf-muted) 35%, transparent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--pf-muted) 32%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--pf-muted) 55%, transparent);
 }
 
 .pf-shell {
@@ -1297,6 +1322,251 @@ html {
   white-space: nowrap;
 }
 
+/* Chuyen dong trang Doi file Kieu 3B + dau tich Apple Pay (Tich A) */
+.pf-conv-tray-in {
+  animation: pf-conv-tray-in 240ms var(--ux-ease) both;
+}
+
+@keyframes pf-conv-tray-in {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pf-donut-done-circle {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 999px;
+  background: var(--pf-card);
+  border: 2.5px solid var(--pf-success);
+  box-shadow:
+    0 12px 28px -10px color-mix(in srgb, var(--pf-success) 32%, transparent),
+    0 4px 12px -4px rgba(24, 20, 16, 0.14);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  animation: pf-donut-pop 340ms cubic-bezier(0.32, 1.28, 0.55, 1) both;
+}
+
+.pf-donut-done-circle::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+  border: 2px solid var(--pf-success);
+  opacity: 0;
+  animation: pf-donut-ripple 860ms var(--ux-ease) 70ms forwards;
+}
+
+.pf-donut-done-check {
+  width: 42px;
+  height: 42px;
+  color: var(--pf-success);
+}
+
+.pf-donut-done-check path {
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: pf-donut-draw 420ms var(--ux-ease) 130ms forwards;
+}
+
+.pf-donut-done-label {
+  opacity: 0;
+  animation: pf-donut-fade-up 240ms var(--ux-ease) 260ms forwards;
+}
+
+.pf-donut-done-pill {
+  opacity: 0;
+  animation: pf-donut-fade-up 300ms var(--ux-ease) 300ms forwards;
+}
+
+@keyframes pf-donut-pop {
+  from {
+    transform: scale(0.74);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes pf-donut-ripple {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.28);
+    opacity: 0;
+  }
+}
+
+@keyframes pf-donut-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pf-donut-fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* He thong chuyen dong GPU dung chung toan ung dung */
+.pf-view-enter {
+  animation: pf-view-enter 210ms var(--ux-ease) both;
+}
+
+.pf-modal-backdrop {
+  animation: pf-fade-in 170ms ease both;
+}
+
+.pf-modal-enter {
+  animation: pf-modal-pop 220ms var(--ux-ease) both;
+}
+
+.pf-popover-enter {
+  animation: pf-popover-in 160ms var(--ux-ease) both;
+}
+
+.pf-dock-enter {
+  animation: pf-dock-in 230ms var(--ux-ease) both;
+}
+
+.pf-note-swap {
+  animation: pf-note-swap 190ms var(--ux-ease) both;
+}
+
+.pf-sheet-enter {
+  animation: pf-sheet-in 220ms var(--ux-ease) both;
+}
+
+.pf-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(20, 18, 16, 0.36);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 220ms var(--ux-ease), visibility 220ms;
+}
+
+.pf-drawer-backdrop.is-open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.pf-drawer-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 65;
+  background: var(--pf-card);
+  border-left: 1px solid var(--pf-border);
+  box-shadow: 0 24px 48px -18px rgba(24, 20, 16, 0.28);
+  transform: translate3d(100%, 0, 0);
+  visibility: hidden;
+  will-change: transform;
+  transition: transform 280ms var(--ux-ease), visibility 280ms;
+}
+
+.pf-drawer-panel.is-open {
+  transform: translate3d(0, 0, 0);
+  visibility: visible;
+}
+
+@keyframes pf-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pf-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pf-modal-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pf-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pf-dock-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pf-note-swap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pf-sheet-in {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1313,6 +1583,17 @@ html {
     background: none;
     -webkit-text-fill-color: currentColor;
     color: var(--ux-ink-2);
+  }
+  .pf-donut-done-check path {
+    stroke-dashoffset: 0 !important;
+  }
+  .pf-donut-done-label,
+  .pf-donut-done-pill {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .pf-donut-done-circle::before {
+    display: none;
   }
 }
 

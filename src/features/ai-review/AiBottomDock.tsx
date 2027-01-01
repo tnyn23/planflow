@@ -64,7 +64,7 @@ export function AiBottomDock() {
       {aiDockOpen && (
         <section
           aria-label="Trợ lý AI PlanFlow"
-          className="flex w-[560px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px]"
+          className="pf-dock-enter flex w-[560px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-[18px]"
           style={{
             backgroundColor: "var(--pf-card)",
             border: "1.5px solid var(--pf-border)",

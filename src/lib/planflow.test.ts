@@ -4,9 +4,18 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  findDuplicateTaskInDay,
+  findTimeboxConflict,
+  inferPlannedDateFromText,
+  inferTaskDateWithNoteContext,
+  inferTimeboxStartFromText,
+} from "./dateParser.ts";
+import {
   computeCommonTargets,
+  detectConverterGroup,
   extractImageUrlFromClipboard,
   pickDonutSlice,
+  resolveDonutTargets,
 } from "./converterMeta.ts";
 import {
   buildAiNoteSuggestion,
@@ -26,6 +35,7 @@ import {
   formatDurationLabel,
   formatMinsToHHMM,
   parseHHMMToMins,
+  planExplicitTimebox,
   planSmartTimebox,
 } from "./timebox.ts";
 
@@ -284,4 +294,194 @@ test("timebox helpers format durations, preserve custom slots, detect overlaps, 
     { id: "p1", startMin: 630 }, // 10:30 (nghi 15p sau 10:15)
     { id: "p3", startMin: 675 }, // 11:15 (nghi 15p sau 11:00)
   ]);
+});
+
+test("inferPlannedDateFromText resolves Vietnamese weekdays, relative dates, and ignores chapter fractions", () => {
+  const todayFri = "2027-01-01"; // Thu 6
+
+  const sat = inferPlannedDateFromText("Thứ 7 chạy bền 5km", todayFri);
+  assert.deepEqual(sat, { iso: "2027-01-02", label: "T7 ngày 2/1", shortDate: "02/01", matched: true });
+
+  const sun = inferPlannedDateFromText("Chủ nhật nộp bản thảo Chương 1-3", todayFri);
+  assert.deepEqual(sun, { iso: "2027-01-03", label: "CN ngày 3/1", shortDate: "03/01", matched: true });
+
+  assert.equal(inferPlannedDateFromText("T7 họp nhóm", todayFri).iso, "2027-01-02");
+  assert.equal(inferPlannedDateFromText("CN về quê", todayFri).iso, "2027-01-03");
+  assert.equal(inferPlannedDateFromText("Thứ 2 tuần sau nộp CV", todayFri).iso, "2027-01-04");
+  assert.equal(inferPlannedDateFromText("Thứ 6 tuần sau tổng kết", todayFri).iso, "2027-01-08");
+  assert.equal(inferPlannedDateFromText("Ngày mai đi siêu thị", todayFri).iso, "2027-01-02");
+
+  const chapter = inferPlannedDateFromText("Hoàn thiện chương 1/3 đồ án", todayFri, "2027-01-01");
+  assert.equal(chapter.matched, false);
+  assert.equal(chapter.iso, "2027-01-01");
+
+  assert.equal(inferPlannedDateFromText("Hạn nộp ngày 05/01", todayFri).iso, "2027-01-05");
+  assert.equal(inferPlannedDateFromText("Chủ nhật đi ăn (dời từ thứ 2)", todayFri).iso, "2027-01-03");
+});
+
+test("buildAiNoteSuggestion carries weekday headings down to child tasks", () => {
+  const note = [
+    "Thứ 7:",
+    "- Chạy bền 5km sáng sớm",
+    "- Sửa báo cáo Chương 1",
+    "Chủ nhật:",
+    "- Nộp bản thảo Chương 1-3",
+  ].join("\n");
+  const res = buildAiNoteSuggestion(note, "bullets");
+  assert.deepEqual(res.tasks, [
+    "Thứ 7: Chạy bền 5km sáng sớm",
+    "Thứ 7: Sửa báo cáo Chương 1",
+    "Chủ nhật: Nộp bản thảo Chương 1-3",
+  ]);
+});
+
+test("inferTaskDateWithNoteContext infers weekday from noteBody or aiDraftHtml when task omits date", () => {
+  const todayFri = "2027-01-01";
+  const body = "Thứ 7:\n- Chạy bền 5km ở công viên\nChủ nhật:\n- Nộp báo cáo đồ án";
+
+  const sat = inferTaskDateWithNoteContext("Chạy bền 5km ở công viên", body, "", todayFri);
+  assert.deepEqual(sat, { iso: "2027-01-02", label: "T7 ngày 2/1", shortDate: "02/01", matched: true });
+
+  const sun = inferTaskDateWithNoteContext("Nộp báo cáo đồ án", body, "", todayFri);
+  assert.deepEqual(sun, { iso: "2027-01-03", label: "CN ngày 3/1", shortDate: "03/01", matched: true });
+
+  const fromHtml = inferTaskDateWithNoteContext(
+    "Gửi slide cho thầy Tuấn",
+    "",
+    "<h4>Chủ nhật</h4><ul><li>Gửi slide cho thầy Tuấn</li></ul>",
+    todayFri,
+  );
+  assert.deepEqual(fromHtml, { iso: "2027-01-03", label: "CN ngày 3/1", shortDate: "03/01", matched: true });
+});
+
+test("inferTimeboxStartFromText parses Vietnamese clock times and ignores durations", () => {
+  assert.equal(inferTimeboxStartFromText("Tham gia đá bóng lúc 17h thứ 7"), 1020);
+  assert.equal(inferTimeboxStartFromText("Đi liên hoan lớp lúc 20h thứ 7"), 1200);
+  assert.equal(inferTimeboxStartFromText("Ăn tối Quán Tây Bắc lúc 19h30 chủ nhật"), 1170);
+  assert.equal(inferTimeboxStartFromText("7h tối họp nhóm"), 1140);
+  assert.equal(inferTimeboxStartFromText("8 giờ rưỡi sáng đi học"), 510);
+  assert.equal(inferTimeboxStartFromText("Học trong 2h ~90m"), null);
+});
+
+test("findTimeboxConflict detects overlaps on same day for unfinished tasks only", () => {
+  const existing = [
+    {
+      id: "t-long",
+      title: "Tổng hợp và viết Chương 2 và 3",
+      planned_date: "2027-01-02",
+      status: "todo",
+      timebox_start_min: 16 * 60 + 30,
+      estimate_minutes: 240,
+    },
+    {
+      id: "t-done",
+      title: "Việc đã xong",
+      planned_date: "2027-01-02",
+      status: "done",
+      timebox_start_min: 17 * 60,
+      estimate_minutes: 60,
+    },
+  ];
+  assert.equal(findTimeboxConflict(existing, "2027-01-02", 17 * 60, 45)?.id, "t-long");
+  assert.equal(findTimeboxConflict(existing, "2027-01-03", 17 * 60, 45), null);
+  assert.equal(
+    findTimeboxConflict(
+      [existing[1]],
+      "2027-01-02",
+      17 * 60,
+      45,
+    ),
+    null,
+  );
+});
+
+test("planExplicitTimebox places only tasks with explicit clock times and flags overlaps", () => {
+  const tasks = [
+    {
+      id: "busy",
+      title: "Viết Chương 2 và 3",
+      status: "todo",
+      timebox_start_min: 16 * 60 + 30,
+      estimate_minutes: 240,
+    },
+    {
+      id: "football",
+      title: "Tham gia đá bóng lúc 17h thứ 7",
+      status: "todo",
+      timebox_start_min: null,
+      estimate_minutes: 90,
+    },
+    {
+      id: "party",
+      title: "Đi liên hoan lớp lúc 20h thứ 7",
+      status: "todo",
+      timebox_start_min: null,
+      estimate_minutes: 45,
+    },
+    {
+      id: "meeting",
+      title: "Họp nhóm 12h",
+      status: "todo",
+      timebox_start_min: null,
+      estimate_minutes: 45,
+    },
+    {
+      id: "flexible",
+      title: "Viết nháp Chương 1",
+      status: "todo",
+      timebox_start_min: null,
+      estimate_minutes: 60,
+    },
+    {
+      id: "done-item",
+      title: "Đi ăn sáng lúc 8h",
+      status: "done",
+      timebox_start_min: null,
+      estimate_minutes: 30,
+    },
+  ];
+  assert.deepEqual(planExplicitTimebox(tasks, inferTimeboxStartFromText), [
+    { id: "football", startMin: 17 * 60, hasConflict: true },
+    { id: "party", startMin: 20 * 60, hasConflict: true },
+    { id: "meeting", startMin: 12 * 60, hasConflict: false },
+  ]);
+});
+
+test("findDuplicateTaskInDay blocks case/whitespace duplicates on same day for unfinished tasks", () => {
+  const existing = [
+    { title: "Đá bóng lúc 16h chủ nhật", planned_date: "2027-01-03", status: "todo" },
+    { title: "Việc cũ đã xong", planned_date: "2027-01-03", status: "done" },
+  ];
+  assert.ok(findDuplicateTaskInDay(existing, "2027-01-03", "  đá   bóng lúc 16h Chủ Nhật "));
+  assert.equal(findDuplicateTaskInDay(existing, "2027-01-04", "Đá bóng lúc 16h chủ nhật"), null);
+  assert.equal(findDuplicateTaskInDay(existing, "2027-01-03", "Việc cũ đã xong"), null);
+});
+
+test("detectConverterGroup and resolveDonutTargets map 4 groups and prioritize dropped files", () => {
+  assert.equal(detectConverterGroup("docx"), "doc");
+  assert.equal(detectConverterGroup("xlsx"), "doc");
+  assert.equal(detectConverterGroup("png"), "img");
+  assert.equal(detectConverterGroup("HEIC"), "img");
+  assert.equal(detectConverterGroup(".mp4"), "vid");
+  assert.equal(detectConverterGroup("mov"), "vid");
+  assert.equal(detectConverterGroup("mp3"), "aud");
+  assert.equal(detectConverterGroup("m4a"), "aud");
+  assert.equal(detectConverterGroup("unknown"), "doc");
+
+  const imgSlices = resolveDonutTargets([], "img").map((o) => o.to);
+  assert.ok(imgSlices.includes("png"));
+  assert.ok(imgSlices.includes("jpg70"));
+  assert.ok(imgSlices.includes("webp"));
+
+  const vidSlices = resolveDonutTargets([], "vid").map((o) => o.to);
+  assert.ok(vidSlices.includes("mp4"));
+  assert.ok(vidSlices.includes("mp4_720p"));
+  assert.ok(vidSlices.includes("gif"));
+  assert.ok(vidSlices.includes("mp3"));
+
+  const fileSlices = resolveDonutTargets(["report.docx"], "img").map((o) => o.to);
+  assert.ok(fileSlices.includes("pdf"));
+  assert.ok(fileSlices.includes("html"));
+  assert.ok(fileSlices.includes("epub"));
+  assert.equal(fileSlices.includes("webp"), false);
 });

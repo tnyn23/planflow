@@ -1,24 +1,45 @@
 // Ung dung chinh PlanFlow: TopHeader + CollapsibleSidebar (#417) + 3 nhom chinh (Dashboard, Ke hoach, Ghi chu) + Bottom AI Dock + Toast #435 + QuickCaptureWindow (G1)
 import { listen } from "@tauri-apps/api/event";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 
 import { CloseCircle, DangerTriangle } from "./components/icons/SolarIcons";
 import { CornerStatusPill } from "./components/layout/CornerStatusPill";
 import { DesktopOverlays } from "./components/layout/DesktopOverlays";
-import { DonutOverlayWindow } from "./components/layout/DonutOverlayWindow";
-import { QuickCaptureWindow } from "./components/layout/QuickCaptureWindow";
 import { TopHeader } from "./components/layout/TopHeader";
 import { CollapsibleSidebar } from "./components/lucian/CollapsibleSidebar";
 import { ToastStack } from "./components/lucian/ToastStack";
 import { AiBottomDock } from "./features/ai-review/AiBottomDock";
-import { CalendarView } from "./features/calendar/CalendarView";
-import { ConverterView } from "./features/converter/ConverterView";
-import { DailyView } from "./features/daily/DailyView";
-import { DashboardView } from "./features/dashboard/DashboardView";
-import { NotesView } from "./features/notes/NotesView";
-import { WeeklyView } from "./features/weekly/WeeklyView";
 import { isTauriRuntime } from "./lib/ipc";
 import { resolveEffectiveTheme, usePlanFlowStore } from "./store/usePlanFlowStore";
+
+const DonutOverlayWindow = lazy(() =>
+  import("./components/layout/DonutOverlayWindow").then((m) => ({
+    default: m.DonutOverlayWindow,
+  })),
+);
+const QuickCaptureWindow = lazy(() =>
+  import("./components/layout/QuickCaptureWindow").then((m) => ({
+    default: m.QuickCaptureWindow,
+  })),
+);
+const DashboardView = lazy(() =>
+  import("./features/dashboard/DashboardView").then((m) => ({ default: m.DashboardView })),
+);
+const CalendarView = lazy(() =>
+  import("./features/calendar/CalendarView").then((m) => ({ default: m.CalendarView })),
+);
+const DailyView = lazy(() =>
+  import("./features/daily/DailyView").then((m) => ({ default: m.DailyView })),
+);
+const WeeklyView = lazy(() =>
+  import("./features/weekly/WeeklyView").then((m) => ({ default: m.WeeklyView })),
+);
+const NotesView = lazy(() =>
+  import("./features/notes/NotesView").then((m) => ({ default: m.NotesView })),
+);
+const ConverterView = lazy(() =>
+  import("./features/converter/ConverterView").then((m) => ({ default: m.ConverterView })),
+);
 
 const windowMode =
   typeof window !== "undefined"
@@ -27,10 +48,18 @@ const windowMode =
 
 export function App() {
   if (windowMode === "quick-capture") {
-    return <QuickCaptureWindow />;
+    return (
+      <Suspense fallback={null}>
+        <QuickCaptureWindow />
+      </Suspense>
+    );
   }
   if (windowMode === "donut") {
-    return <DonutOverlayWindow />;
+    return (
+      <Suspense fallback={null}>
+        <DonutOverlayWindow />
+      </Suspense>
+    );
   }
   return <MainApp />;
 }
@@ -142,12 +171,22 @@ function MainApp() {
       <CollapsibleSidebar />
       <main className={`pf-shell ${sidebarRail ? "is-rail" : ""}`}>
         <div className="mx-auto max-w-[1220px] min-w-0">
-          {activeTab === "dashboard" && <DashboardView />}
-          {activeTab === "calendar" && <CalendarView />}
-          {activeTab === "daily" && <DailyView />}
-          {activeTab === "weekly" && <WeeklyView />}
-          {activeTab === "notes" && <NotesView />}
-          {activeTab === "converter" && <ConverterView />}
+          <Suspense
+            fallback={
+              <div className="pf-card py-12 text-center text-xs" style={{ color: "var(--pf-muted)" }}>
+                Đang tải...
+              </div>
+            }
+          >
+            <div key={activeTab} className="pf-view-enter">
+              {activeTab === "dashboard" && <DashboardView />}
+              {activeTab === "calendar" && <CalendarView />}
+              {activeTab === "daily" && <DailyView />}
+              {activeTab === "weekly" && <WeeklyView />}
+              {activeTab === "notes" && <NotesView />}
+              {activeTab === "converter" && <ConverterView />}
+            </div>
+          </Suspense>
         </div>
       </main>
 

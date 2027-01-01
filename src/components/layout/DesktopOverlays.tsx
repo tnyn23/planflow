@@ -69,6 +69,27 @@ export function DesktopOverlays() {
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const spotSpeechRef = useRef<{ stop: () => void } | null>(null);
 
+  // Giu DOM trong 290ms khi dong Settings Drawer de hieu ung truot ra chay muot
+  const [settingsMounted, setSettingsMounted] = useState(settingsOpen);
+  const [settingsShown, setSettingsShown] = useState(settingsOpen);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      setSettingsMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setSettingsShown(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
+    }
+    setSettingsShown(false);
+    const t = window.setTimeout(() => setSettingsMounted(false), 290);
+    return () => window.clearTimeout(t);
+  }, [settingsOpen]);
+
   useEffect(() => {
     if (settingsOpen && settingsTab === "data") {
       void loadTrashAndSnapshots();
@@ -275,7 +296,7 @@ export function DesktopOverlays() {
       {/* Floating Pinned Sticky Note (Ghim noi khi chuyen tab) */}
       {pinnedNote && (
         <div
-          className={`pf-sticky-sheet pf-no-print pf-paper-${pinnedNote.paper} fixed bottom-16 left-5 z-40 w-[330px] max-w-[calc(100vw-40px)] shadow-2xl`}
+          className={`pf-sticky-sheet pf-dock-enter pf-no-print pf-paper-${pinnedNote.paper} fixed bottom-16 left-5 z-40 w-[330px] max-w-[calc(100vw-40px)] shadow-2xl`}
         >
           <div
             className="flex items-center justify-between border-b px-3 py-2"
@@ -314,16 +335,16 @@ export function DesktopOverlays() {
       )}
 
       {/* Slide-Over Settings ST3 + Theme Studio (#479 HSV Picker) + 4 Tab */}
-      {settingsOpen && (
-        <div
-          className="pf-no-print fixed inset-0 z-60 flex justify-end bg-black/45 backdrop-blur-xs"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSettingsOpen(false);
-          }}
-        >
+      {settingsMounted && (
+        <>
           <div
-            className="flex h-full w-[440px] max-w-[95vw] flex-col gap-3.5 overflow-y-auto border-l p-5 shadow-2xl"
-            style={{ backgroundColor: "var(--pf-card)", borderColor: "var(--pf-border)" }}
+            className={`pf-no-print pf-drawer-backdrop ${settingsShown ? "is-open" : ""}`}
+            onClick={() => setSettingsOpen(false)}
+          />
+          <div
+            className={`pf-no-print pf-drawer-panel flex w-[440px] max-w-[95vw] flex-col gap-3.5 overflow-y-auto p-5 ${
+              settingsShown ? "is-open" : ""
+            }`}
           >
             <div className="flex items-center justify-between">
               <h2 className="m-0 text-base font-bold">{tr(settings.language, "settings.title")}</h2>
@@ -369,6 +390,7 @@ export function DesktopOverlays() {
               })}
             </div>
 
+            <div key={settingsTab} className="pf-view-enter flex flex-col gap-3">
             {settingsTab === "ai_connect" ? (
               <AiConnectTab />
             ) : settingsTab === "ai_train" ? (
@@ -664,6 +686,14 @@ export function DesktopOverlays() {
                     />
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs">
+                    <span>Khởi động cùng Windows (ẩn khay hệ thống)</span>
+                    <IosSwitch
+                      checked={desktopPrefs.launch_at_login}
+                      ariaLabel="Khởi động PlanFlow cùng Windows"
+                      onChange={(v) => void saveDesktopPrefs({ launch_at_login: v })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <span>Giữ Ctrl + Kéo file bật Vòng tròn Donut</span>
                     <IosSwitch
                       checked={desktopPrefs.ctrl_drag_donut}
@@ -679,20 +709,21 @@ export function DesktopOverlays() {
                 </div>
               </>
             )}
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* Command Palette Ctrl+K */}
       {paletteOpen && (
         <div
-          className="pf-no-print fixed inset-0 z-60 flex items-start justify-center bg-black/45 pt-[12vh] backdrop-blur-xs"
+          className="pf-no-print pf-modal-backdrop fixed inset-0 z-60 flex items-start justify-center bg-black/45 pt-[12vh] backdrop-blur-xs"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPaletteOpen(false);
           }}
         >
           <div
-            className="flex w-[540px] max-w-[94vw] flex-col gap-2.5 rounded-2xl p-4 shadow-2xl"
+            className="pf-modal-enter flex w-[540px] max-w-[94vw] flex-col gap-2.5 rounded-2xl p-4 shadow-2xl"
             style={{ backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }}
           >
             <input
@@ -727,7 +758,7 @@ export function DesktopOverlays() {
       {/* Spotlight Quick Capture Q1 (Ctrl+Shift+Space) + Mic VO3 */}
       {spotlightOpen && (
         <div
-          className="pf-no-print fixed inset-0 z-60 flex items-start justify-center bg-black/45 pt-[14vh] backdrop-blur-xs"
+          className="pf-no-print pf-modal-backdrop fixed inset-0 z-60 flex items-start justify-center bg-black/45 pt-[14vh] backdrop-blur-xs"
           onClick={(e) => {
             if (e.target === e.currentTarget) setSpotlightOpen(false);
           }}
@@ -739,7 +770,7 @@ export function DesktopOverlays() {
               setSpotInput("");
               setSpotlightOpen(false);
             }}
-            className="flex w-[540px] max-w-[94vw] flex-col gap-3 rounded-2xl p-4 shadow-2xl"
+            className="pf-modal-enter flex w-[540px] max-w-[94vw] flex-col gap-3 rounded-2xl p-4 shadow-2xl"
             style={{ backgroundColor: "var(--pf-card)", border: "1.5px solid var(--pf-border)" }}
           >
             <div className="flex items-center justify-between">
